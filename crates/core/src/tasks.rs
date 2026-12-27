@@ -37,6 +37,32 @@ pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &
     now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
 }
 
+/// Put `hwnd` at the front of the most-recently-used list, without duplicates.
+pub fn record_mru(mru: &mut Vec<isize>, hwnd: isize) {
+    if hwnd == 0 || mru.first() == Some(&hwnd) {
+        return;
+    }
+    mru.retain(|&h| h != hwnd);
+    mru.insert(0, hwnd);
+    mru.truncate(128);
+}
+
+/// Order windows for Alt+Tab: most recently used first, then anything never activated in stacking order.
+pub fn switch_order(wins: &[isize], mru: &[isize]) -> Vec<isize> {
+    let mut out = Vec::with_capacity(wins.len());
+    for &h in mru {
+        if wins.contains(&h) && !out.contains(&h) {
+            out.push(h);
+        }
+    }
+    for &h in wins {
+        if !out.contains(&h) {
+            out.push(h);
+        }
+    }
+    out
+}
+
 /// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
 /// one that was used last. `windows` are front to back.
 pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
@@ -297,5 +323,21 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+
+    #[test]
+    fn mru_orders_switcher_ahead_of_topmost_windows() {
+        let (pip, browser, game, closed) = (1, 2, 3, 4);
+        let mut mru = vec![];
+        record_mru(&mut mru, 0);
+        assert!(mru.is_empty());
+        record_mru(&mut mru, game);
+        record_mru(&mut mru, browser);
+        record_mru(&mut mru, closed);
+        assert_eq!(switch_order(&[pip, browser, game], &mru), vec![browser, game, pip]);
+        // Re-activating moves it to the front without duplicating it.
+        record_mru(&mut mru, game);
+        assert_eq!(mru, vec![game, closed, browser]);
+        assert_eq!(switch_order(&[pip, browser, game], &mru), vec![game, browser, pip]);
     }
 }

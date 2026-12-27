@@ -1078,7 +1078,8 @@ impl App {
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
-                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    let wins: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    self.switch_all = smooth_core::tasks::switch_order(&wins, &self.mru);
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);
@@ -1158,6 +1159,7 @@ impl App {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
                     wins::close(h);
                     self.st.wins.retain(|x| x.hwnd != h);
+                    self.mru.retain(|&x| x != h);
                     self.st.switch.retain(|x| *x != h);
                     self.switch_all.retain(|x| *x != h);
                     self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
