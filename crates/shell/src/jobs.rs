@@ -40,6 +40,8 @@ pub enum Msg {
     Dragged,
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
+    /// What was dropped on the button of this app has gone on to it; `false` when it did not take it.
+    Handed(String, bool),
     Icon(String, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),

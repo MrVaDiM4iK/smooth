@@ -278,14 +278,27 @@ pub fn preview(path: &str, px: i32) -> Option<Pixels> {
         p
     }
 }
-/// Open a file the way "Open with" does, in the program whose name has `part` in it. Newer versions of the Snipping
-/// Tool take files in no other way.
-fn open_with(path: &str, part: &str) -> bool {
-    let (path, part) = (path.to_string(), part.to_string());
+/// The object Explorer would drag for these files, so that every program knows what to do with it.
+pub fn as_dragged(files: &[String]) -> Result<IDataObject> {
+    unsafe {
+        // The shell takes no path with slashes the other way round.
+        let id = |p: &String| ILCreateFromPathW(&HSTRING::from(p.replace('/', "\\"))) as *const Common::ITEMIDLIST;
+        let ids: Vec<_> = files.iter().map(id).filter(|p| !p.is_null()).collect();
+        if ids.is_empty() {
+            return Err(E_FAIL.into());
+        }
+        let all = SHCreateShellItemArrayFromIDLists(&ids);
+        ids.iter().for_each(|p| ILFree(Some(*p)));
+        all?.BindToHandler(None, &BHID_DataObject)
+    }
+}
+/// Open files the way "Open with" does, in an app from the Store. Many of those take files in no other way.
+fn open_with(files: &[String], id: &str) -> bool {
+    let (files, id) = (files.to_vec(), id.to_string());
     // The handlers refuse to work on a thread that shares its objects with others.
     let own = std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let done = invoke(&path, &part).is_ok();
+        let done = invoke(&files, &id).is_ok();
         if done {
             // Leaving at once would take the request along.
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -295,9 +308,11 @@ fn open_with(path: &str, part: &str) -> bool {
     });
     own.join().unwrap_or(false)
 }
-fn invoke(path: &str, part: &str) -> Result<()> {
+fn invoke(files: &[String], id: &str) -> Result<()> {
     unsafe {
-        let ext = path.rfind('.').map(|i| &path[i..]).unwrap_or_default();
+        // Some say what they are called for Windows, others only where their program is, in a folder named after the package.
+        let folder = format!("\\{}_", id.split('_').next().unwrap_or(id)).to_lowercase();
+        let ext = files.first().and_then(|f| Path::new(f).extension()).map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
         let all: IEnumAssocHandlers = SHAssocEnumHandlers(&HSTRING::from(ext), ASSOC_FILTER_NONE)?;
         loop {
             let (mut one, mut n) = ([None], 0);
@@ -305,23 +320,25 @@ fn invoke(path: &str, part: &str) -> Result<()> {
                 return Err(E_FAIL.into());
             }
             let Some(h) = one[0].take() else { continue };
-            if h.GetName().map(take).is_ok_and(|name| name.to_lowercase().contains(part)) {
-                let data: IDataObject = item(path)?.BindToHandler(None, &BHID_DataObject)?;
-                return h.Invoke(&data);
+            let own = h.cast::<IObjectWithAppUserModelID>().and_then(|o| o.GetAppID()).map(take).unwrap_or_default();
+            let it = if own.is_empty() { h.GetName().map(take).is_ok_and(|name| name.to_lowercase().contains(&folder)) } else { own.eq_ignore_ascii_case(id) };
+            if it {
+                return h.Invoke(&as_dragged(files)?);
             }
         }
     }
 }
+const SNIP: &str = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App";
 /// Open a picture where it can be drawn on: in the Snipping Tool, or in whatever edits pictures here.
 pub fn draw_on(path: &str) -> bool {
     unsafe {
         let snip = || -> Result<u32> {
             let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
             let one: IShellItemArray = SHCreateShellItemArrayFromShellItem(&item(path)?)?;
-            m.ActivateForFile(w!("Microsoft.ScreenSketch_8wekyb3d8bbwe!App"), &one, w!("open"))
+            m.ActivateForFile(&HSTRING::from(SNIP), &one, w!("open"))
         };
         // `ActivateForFile` comes second: with some versions it reports success and nothing opens.
-        open_with(path, "screensketch") || snip().is_ok() || crate::util::edit(path)
+        open_with(&[path.to_string()], SNIP) || snip().is_ok() || crate::util::edit(path)
     }
 }
 /// What a program that sends notifications calls itself; empty if nobody knows.
@@ -363,6 +380,30 @@ pub fn launch(id: &str, admin: bool) -> bool {
         return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
     }
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
+}
+
+/// Start an app with files, as if they had been dropped on its shortcut.
+pub fn launch_with(id: &str, files: &[String]) -> bool {
+    // An app from the Store that opens such files is told which. Of the others some look into their command line.
+    if let Some((_, app)) = id.split_once('!') {
+        if open_with(files, id) {
+            return true;
+        }
+        let place = item(id).and_then(|i| i.cast::<IShellItem2>()).map(|i| prop(&i, &PACKAGE_PLACE)).unwrap_or_default();
+        let manifest = std::fs::read_to_string(Path::new(&place).join("AppxManifest.xml")).unwrap_or_default();
+        if !smooth_core::tasks::reads_arguments(&manifest, app) {
+            return false;
+        }
+    }
+    let (mut program, mut args) = (id.to_string(), smooth_core::tasks::arguments(files));
+    if !id.contains(":\\") {
+        // What Windows starts by its name in the list of apps hears nothing of files, except for some from the Store.
+        let (target, own) = behind(id);
+        program = if target.is_empty() { format!("shell:AppsFolder\\{id}") } else { target };
+        args = format!("{own} {args}").trim_start().to_string();
+    }
+    // Windows has no longer command lines, and does not always say so.
+    args.encode_utf16().count() < 32_000 && crate::util::run(&program, &args, false)
 }
 
 /// What is pinned to the Windows taskbar, in its order.

@@ -46,6 +46,8 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    /// Something dragged has rested on a place of the bar.
+    Rest,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -182,6 +184,11 @@ pub struct App {
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
+    pub visit: Option<crate::input::Visit>,
+    /// Something dragged has left what had opened for it, perhaps on its way back.
+    pub left_open: bool,
+    /// Where the pointer was when something was dropped, until it moves.
+    pub let_go_at: Option<(i32, i32)>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -299,6 +306,9 @@ impl App {
             key_used: false,
             turned: 0,
             grab: crate::input::Grab::None,
+            visit: None,
+            left_open: false,
+            let_go_at: None,
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
@@ -612,11 +622,8 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
-            Tick::Unhover => {
-                if self.soft {
-                    self.close(false);
-                }
-            }
+            Tick::Rest => self.rested(),
+            Tick::Unhover => self.unhovered(),
             Tick::Reveal => {
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
@@ -812,8 +819,8 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
-            Ev::Drop(h, files, text) => self.dropped(h, files, text),
-            Ev::Drag(h, at) => self.dragged(h, at),
+            Ev::Drop(h, at, load) => self.dropped(h, at, load),
+            Ev::Drag(h, at, freight) => self.dragged(h, at, freight),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
         }
@@ -1019,6 +1026,8 @@ impl App {
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
+            Msg::Handed(_, true) => {}
+            Msg::Handed(id, false) => self.refused(&id),
             Msg::Icon(k, p) => {
                 // Whatever is still in use will be asked for again.
                 if st.icons.borrow().len() > 500 {
@@ -1275,7 +1284,7 @@ impl App {
     }
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
-        self.grab = crate::input::Grab::None;
+        (self.grab, self.visit) = (crate::input::Grab::None, None);
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {

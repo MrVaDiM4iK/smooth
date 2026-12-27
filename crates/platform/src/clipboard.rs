@@ -72,7 +72,9 @@ pub unsafe fn text_in(g: HGLOBAL) -> Option<String> {
 fn bytes(format: u32) -> Option<Vec<u8>> {
     unsafe { copy(HGLOBAL(GetClipboardData(format).ok()?.0)) }
 }
-unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
+/// # Safety
+/// `g` must be a block of global memory.
+pub unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
     unsafe {
         let p = GlobalLock(g) as *const u8;
         if p.is_null() {

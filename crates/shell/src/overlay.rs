@@ -117,6 +117,8 @@ pub struct Shown {
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
+    /// The screen where something from another program is dragged over the apps.
+    pub still: Option<isize>,
 }
 
 /// The layers of a screen, from the top.
@@ -322,14 +324,17 @@ impl Overlay {
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
-        // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
-        if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
-            let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
-            if let (Some(old), Some((_, new))) = (old, places.iter().find(|p| p.0 == Island::Status)) {
-                let dx = old.rect.x - new.x;
+        // Adding a pin changes the width of the whole bar. Keep the switches under the pointer. The same goes for the apps
+        // while something is dragged to one of them, or it would end up with its neighbour.
+        let stays = match panel.as_ref().map(|p| &p.what) {
+            Some(What::Quick(Quick::Tray)) => self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray)).map(|s| (Island::Status, s.rect.x)),
+            _ => self.surface(Slot::Bar(Island::Apps)).filter(|_| shown.still == Some(self.m.id)).map(|s| (Island::Apps, s.rect.x)),
+        };
+        if let Some((one, x)) = stays {
+            if let Some(dx) = places.iter().find(|p| p.0 == one).map(|p| x - p.1.x) {
                 places.retain_mut(|(i, r)| {
                     r.x += dx;
-                    *i == Island::Status || (r.x >= layout::MARGIN && r.right() <= self.ctx.w - layout::MARGIN)
+                    *i == one || (r.x >= layout::MARGIN && r.right() <= self.ctx.w - layout::MARGIN)
                 });
             }
         }

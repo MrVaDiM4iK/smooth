@@ -426,7 +426,7 @@ impl App {
         }
     }
 
-    fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
+    pub fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
@@ -473,6 +473,38 @@ impl App {
         self.starts(&id);
         util::thread("launch", move || {
             apps::launch(&id, admin);
+        });
+    }
+    /// Something was let go over an app: its window gets it.
+    pub fn hand(&mut self, id: String, window: isize, load: crate::drop::Load) {
+        self.close(false);
+        if load.is_empty() {
+            return self.refused(&id);
+        }
+        self.poke(&id, Poke::Gulp);
+        if !self.run.hands_off {
+            crate::hand::over(&self.link, id, window, load);
+        }
+    }
+    pub fn refused(&mut self, id: &str) {
+        let name = self.st.app_name(id);
+        self.say(&tr("{} did not take it").replace("{}", &name), "");
+    }
+    /// The same with one that is not running.
+    pub fn start_with(&mut self, id: String, files: Vec<String>) {
+        self.close(false);
+        if files.is_empty() {
+            return self.refused(&id);
+        }
+        self.expect();
+        self.poke(&id, Poke::Gulp);
+        self.starts(&id);
+        // It swallows first.
+        self.later(Tick::Hop, 260);
+        let link = self.link.clone();
+        util::thread("launch", move || {
+            let done = apps::launch_with(&id, &files);
+            link.send(jobs::Msg::Handed(id, done));
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {

@@ -189,6 +189,13 @@ pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
         open || !known(h) && IsWindowVisible(hwnd(h)).as_bool() && !IsIconic(hwnd(h)).as_bool()
     }
 }
+/// Does the program hold the mouse with the thread of this window? While something is dragged, that is where it comes from.
+pub fn holds_mouse(h: isize) -> bool {
+    let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    // A window that is gone has no thread, and Windows would tell about the one in front instead.
+    let thread = unsafe { GetWindowThreadProcessId(hwnd(h), None) };
+    thread != 0 && unsafe { GetGUIThreadInfo(thread, &mut i) }.is_ok() && !i.hwndCapture.is_invalid()
+}
 /// The window itself, or the main one if it is a dialog of it.
 pub fn root_owner(h: isize) -> isize {
     unsafe { id(GetAncestor(hwnd(h), GA_ROOTOWNER)) }

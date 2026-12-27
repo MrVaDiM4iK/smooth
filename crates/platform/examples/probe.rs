@@ -44,6 +44,12 @@ fn main() {
                 println!("pins: {:#?}", apps::taskbar_pins());
                 println!("recent: {}", apps::recent(8).len());
             }
+            // Followed by the id of an app and files.
+            "with" => {
+                let rest: Vec<String> = std::env::args().skip_while(|a| a != "with").skip(1).collect();
+                println!("{} {:?}", apps::launch_with(&rest[0], &rest[1..]), t.elapsed());
+                return;
+            }
             "icons" => {
                 for id in
                     apps::taskbar_pins().into_iter().map(|p| p.id).chain(apps::installed().into_iter().rev().take(std::env::var("ICONS").ok().and_then(|n| n.parse().ok()).unwrap_or(24)).map(|a| a.id))

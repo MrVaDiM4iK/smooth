@@ -43,6 +43,41 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// Who gets something that is let go over the button of an app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taker {
+    /// This window, as if it had been dropped there.
+    Window(isize),
+    /// The app, which starts with it.
+    Start,
+    Nobody,
+}
+/// `windows` are front to back: the one that was used last gets it, the same that a click brings forward, but never the one
+/// it comes `from`. There it would only be doubled. A program that is not running can only be started with files.
+pub fn taker(id: &str, windows: &[isize], from: Option<isize>, files: bool) -> Taker {
+    match windows.iter().find(|w| Some(**w) != from) {
+        Some(w) => Taker::Window(*w),
+        None if !windows.is_empty() => Taker::Nobody,
+        // A folder window has to be there to say which folder, and a link to a game takes nothing along.
+        None if files && id != EXPLORER && !id.starts_with("steam:") => Taker::Start,
+        None => Taker::Nobody,
+    }
+}
+
+/// Paths as a program finds them in its command line.
+pub fn arguments(files: &[String]) -> String {
+    // A backslash in front of the quotation mark would take its meaning away: `C:\` is the one path that ends so.
+    let quoted = |f: &String| format!("\"{f}{}\"", if f.ends_with('\\') { "\\" } else { "" });
+    files.iter().map(quoted).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether an app from the Store is an ordinary program, which reads its command line. The others start without a word and
+/// know nothing of what it said. `manifest` is that of the package, `app` its name in there.
+pub fn reads_arguments(manifest: &str, app: &str) -> bool {
+    let tag = manifest.split("<Application ").skip(1).filter_map(|t| t.split('>').next()).find(|t| t.contains(&format!("Id=\"{app}\"")));
+    tag.is_some_and(|t| ["windows.fulltrustapplication", "packagedclassicapp", "win32app"].iter().any(|k| t.to_lowercase().contains(k)))
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -194,6 +229,30 @@ mod tests {
         // Already in front: that one stays, instead of the next one coming or it being put away.
         assert_eq!(to_show(&[1], 1), Some(1));
         assert_eq!(to_show(&[1, 2], 2), Some(2));
+    }
+    #[test]
+    fn who_gets_what_is_dropped_on_an_app() {
+        assert_eq!(taker("a", &[2, 1], None, true), Taker::Window(2));
+        assert_eq!(taker("a", &[2, 1], None, false), Taker::Window(2), "a window may take anything");
+        assert_eq!(taker(EXPLORER, &[3], None, true), Taker::Window(3));
+        assert_eq!(taker(EXPLORER, &[3, 4], Some(3), true), Taker::Window(4), "from one folder to the other");
+        assert_eq!(taker(EXPLORER, &[3], Some(3), true), Taker::Nobody, "not a second copy next to the first");
+        assert_eq!(taker("a", &[], None, true), Taker::Start);
+        for (id, files) in [("a", false), (EXPLORER, true), ("steam://rungameid/10", true)] {
+            assert_eq!(taker(id, &[], None, files), Taker::Nobody, "{id}");
+        }
+    }
+    #[test]
+    fn who_reads_a_command_line() {
+        let m = r#"<Package><Applications><Application Id="App" Executable="Notepad.exe" EntryPoint="Windows.FullTrustApplication" uap11:X="1">
+            <uap:VisualElements/></Application><Application Id="Other" Executable="Calc.exe" EntryPoint="Calculator.App"></Application></Applications></Package>"#;
+        assert!(reads_arguments(m, "App"));
+        assert!(!reads_arguments(m, "Other") && !reads_arguments(m, "Gone") && !reads_arguments("", "App"));
+    }
+    #[test]
+    fn paths_stay_whole_in_a_command_line() {
+        assert_eq!(arguments(&s(&[r"C:\a b.txt", r"D:\"])), r#""C:\a b.txt" "D:\\""#);
+        assert_eq!(arguments(&[]), "");
     }
     #[test]
     fn apps_that_were_opened() {

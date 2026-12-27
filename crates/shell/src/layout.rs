@@ -94,6 +94,16 @@ pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect 
     let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+/// A panel that takes the place of another has to lie under the pointer, too, which is at height `y`. Says where `from` would
+/// have to be for that. A panel next to the bar that does so anyway stays there.
+pub fn under(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), y: f32) -> Rect {
+    let r = above(st, ctx, from, s, 10.0);
+    if r.inset(0.0, 12.0).contains(r.cx(), y) {
+        return from;
+    }
+    let next = if st.cfg.bar.edge == Edge::Bottom { r.bottom() + 10.0 } else { r.y - 10.0 - from.h };
+    rect(from.x, next + y - r.cy(), from.w, from.h)
+}
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
@@ -117,6 +127,21 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn a_panel_comes_to_the_pointer() {
+        let (ctx, mut st) = screen(1280.0, 720.0);
+        let size = (492.0, 196.0);
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            let more = rect(1070.0, if edge == Edge::Bottom { 673.0 } else { 15.0 }, 36.0, 32.0);
+            let near = above(&st, ctx, more, size, 10.0);
+            assert_eq!(under(&st, ctx, more, size, near.cy()), more, "it is there already");
+            for y in [120.0, 346.0, 600.0] {
+                let r = above(&st, ctx, under(&st, ctx, more, size, y), size, 10.0);
+                assert!(r.contains(1088.0, y) && r.y >= MARGIN && r.bottom() <= ctx.h, "{edge:?} {y}: {r:?}");
+            }
+        }
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {
