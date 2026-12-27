@@ -337,6 +337,7 @@ impl App {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
         }
+        crate::clips::sweep(&a.st.stash);
         a.look();
         a.windows();
         a.build()?;
