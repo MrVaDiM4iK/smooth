@@ -2124,6 +2124,10 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
+        if was.bar.margin != now.bar.margin {
+            self.reserve();
+            self.look_around();
+        }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();
             self.start_over();

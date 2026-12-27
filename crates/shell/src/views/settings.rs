@@ -240,6 +240,14 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            if let Some(q) = l.row(tr("Distance from the edge"), "", 250.0) {
+                let margin = cfg.bar.margin;
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                let range = Bar::MARGIN_MAX - Bar::MARGIN_MIN;
+                l.ui.slider(slider, (margin - Bar::MARGIN_MIN) / range, None, tr("Distance from the edge"), Slide::BarMargin);
+                let color = l.ui.c.text;
+                l.ui.right(&format!("{}", margin as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
