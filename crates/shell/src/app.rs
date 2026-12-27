@@ -492,7 +492,7 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
+        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network);
         let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
@@ -565,9 +565,11 @@ impl App {
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let gpu_bar = bar && self.st.cfg.bar.order.contains(&Island::Gpu);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
+                    gpu: widget == Some(Island::Gpu) || gpu_bar,
                     top: match widget {
                         Some(Island::Memory) => Some(true),
                         Some(Island::Cpu) => Some(false),
@@ -1002,6 +1004,9 @@ impl App {
                 }
             }
             Msg::Stats(s, top) => {
+                // Like the processor's: a reading (or lack of one) every sample,
+                // so the graph starts from a flat line and rises from there.
+                smooth_core::gpu::push_history(&mut st.gpu_hist, s.gpu.load.unwrap_or(0.0), 60);
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
@@ -1730,7 +1735,7 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
-            What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
+            What::Widget(Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network) => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
@@ -2176,7 +2181,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
+        if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk || was.bar.gpu != now.bar.gpu) && (now.bar.order.contains(&Island::Disk) || now.bar.order.contains(&Island::Gpu)) {
             self.later(Tick::Stats, 0);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {

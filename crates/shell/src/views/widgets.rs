@@ -2,7 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Seat};
+use smooth_core::config::{Count, GpuShows, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
@@ -28,6 +28,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 12.0 + 3.0 * 44.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -88,6 +89,56 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
             top(ui, a, false);
+        }
+        Island::Gpu => {
+            let g = &st.stats.gpu;
+            let fahrenheit = st.cfg.weather.units == smooth_core::config::Units::Fahrenheit;
+            title(ui, &mut a, tr("GPU"), "");
+            let r = a.cut_top(80.0);
+            a.cut_top(12.0);
+            ui.card(r);
+            let mut q = r.inset(14.0, 12.0);
+            let mode = st.cfg.bar.gpu;
+            match mode {
+                GpuShows::Load => {
+                    ui.text(&percent(g.load.unwrap_or(0.0)), q.cut_left(86.0), 26.0, 600, c.text);
+                    let mut h: Vec<f32> = st.gpu_hist.iter().copied().collect();
+                    while h.len() < 60 {
+                        h.insert(0, 0.0);
+                    }
+                    ui.p.chart(q, &h, 2.0, load_color(&c, g.load.unwrap_or(0.0)), true);
+                }
+                GpuShows::Temperature => {
+                    ui.text(&g.shown(mode, fahrenheit), q.cut_left(170.0), 26.0, 600, c.text);
+                    if let Some(t) = g.temp_c {
+                        let (label, col) = match smooth_core::gpu::thermal(t) {
+                            smooth_core::gpu::Thermal::Normal => (tr("Normal"), c.good),
+                            smooth_core::gpu::Thermal::Warm => (tr("Warm"), c.warn),
+                            smooth_core::gpu::Thermal::Hot => (tr("Hot"), c.bad),
+                        };
+                        let w = ui.p.measure(label, 12.5, 600) + 20.0;
+                        let badge = rect(q.right() - w, q.cy() - 13.0, w, 26.0);
+                        ui.p.fill(badge, 13.0, col.alpha(0.18));
+                        ui.center(label, badge, 12.5, 600, col);
+                    }
+                }
+                GpuShows::Vram => {
+                    // Used of total on the left, the ring a ring-radius and the
+                    // card's padding from the right edge, centred on the card.
+                    let ring_at = (q.right() - 14.0 - 24.0, q.cy());
+                    ui.text(&g.shown(mode, fahrenheit), q.cut_left(200.0), 22.0, 600, c.text);
+                    ui.p.ring(ring_at.0, ring_at.1, 24.0, 6.0, g.vram_fraction().unwrap_or(0.0), load_color(&c, g.vram_fraction().unwrap_or(0.0)), c.track);
+                }
+            }
+            for (label, mode2) in [(tr("Load"), GpuShows::Load), (tr("VRAM"), GpuShows::Vram), (tr("Temperature"), GpuShows::Temperature)] {
+                let r = a.cut_top(44.0);
+                ui.card(r);
+                let mut q = r.inset(14.0, 0.0);
+                ui.text(label, q.cut_left(170.0), 13.0, 400, c.dim);
+                let value = if mode2 == GpuShows::Vram { g.vram_used.map_or_else(|| "—".to_string(), bytes) } else { g.shown(mode2, fahrenheit) };
+                ui.right(&value, q, 15.0, 600, c.text);
+                a.cut_top(8.0);
+            }
         }
         Island::Network => {
             title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });

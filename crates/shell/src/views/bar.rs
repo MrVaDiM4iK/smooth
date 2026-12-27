@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, GpuShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -91,6 +91,7 @@ fn detail(st: &State, i: Island) -> String {
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
+        Island::Gpu => s.gpu.shown(st.cfg.bar.gpu, st.cfg.weather.units == smooth_core::config::Units::Fahrenheit),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
@@ -133,6 +134,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         }),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
+        Island::Gpu => w("GPU"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
@@ -183,11 +185,28 @@ pub fn speed(v: f64) -> String {
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
+    gauge_draw(f, v, |ui, r| ui.p.icon(glyph, r, 10.0, ui.c.dim));
+}
+fn gauge_draw(f: &mut Flow, v: f32, draw: impl FnOnce(&mut Ui, Rect)) {
     let c = f.c;
     f.add(24.0, |ui, r| {
         ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, load_color(&c, v), c.track);
-        ui.p.icon(glyph, r, 10.0, c.dim);
+        draw(ui, r);
     });
+}
+
+/// A graphics card, drawn plain at `w` wide: the board, its fan, and the
+/// fingers along the slot. Inside a gauge ring it is sized like the chip
+/// glyphs next to it, with air between the card and the ring.
+fn gpu_icon(ui: &mut Ui, r: Rect, w: f32) {
+    let c = ui.c;
+    let (h, finger) = (w * 0.58, w * 0.15);
+    let card = rect(r.cx() - w / 2.0, r.cy() - (h + finger) / 2.0, w, h);
+    ui.p.stroke(card, 2.0, (w * 0.1).max(1.0), c.dim);
+    let fan = (card.x + w * 0.3, card.cy());
+    ui.p.ring(fan.0, fan.1, w * 0.14, (w * 0.1).max(1.0), 1.0, c.dim, c.dim);
+    ui.p.circle(fan.0, fan.1, w * 0.06, c.dim);
+    ui.p.fill(rect(card.right() - w * 0.34, card.bottom(), w * 0.24, finger), finger / 2.0, c.dim);
 }
 
 pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
@@ -345,6 +364,52 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
+        }
+        Island::Gpu => {
+            let g = &st.stats.gpu;
+            let fahrenheit = st.cfg.weather.units == smooth_core::config::Units::Fahrenheit;
+            // The card alone, in the processor chip's slot: no ring around any of it.
+            let icon = |f: &mut Flow| f.add(17.0, |ui, r| gpu_icon(ui, r, 14.0));
+            match st.cfg.bar.gpu {
+                GpuShows::Load => {
+                    let v = g.load.unwrap_or(0.0);
+                    icon(f);
+                    f.gap(7.0);
+                    f.sized(&g.shown(GpuShows::Load, fahrenheit), "88%", 13.0, 600, c.text);
+                    f.gap(8.0);
+                    f.add(52.0, |ui, r| {
+                        let mut h: Vec<f32> = st.gpu_hist.iter().copied().collect();
+                        while h.len() < 30 {
+                            h.insert(0, 0.0);
+                        }
+                        ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
+                    });
+                }
+                GpuShows::Vram => {
+                    icon(f);
+                    f.gap(7.0);
+                    let used = g.vram_used.map_or_else(|| "—".to_string(), bytes);
+                    f.sized(&used, &bytes(g.vram_total.unwrap_or(8 << 30)), 13.0, 600, c.text);
+                    if let Some(total) = g.vram_total.filter(|t| *t > g.vram_used.unwrap_or(0)) {
+                        f.gap(5.0);
+                        f.text(&format!("/ {}", bytes(total)), 12.5, 400, c.dim);
+                    }
+                }
+                GpuShows::Temperature => {
+                    icon(f);
+                    f.gap(7.0);
+                    f.sized(&g.shown(GpuShows::Temperature, fahrenheit), "88°", 13.0, 600, c.text);
+                    if let Some(t) = g.temp_c {
+                        let (label, col) = match smooth_core::gpu::thermal(t) {
+                            smooth_core::gpu::Thermal::Normal => (tr("Normal"), c.good),
+                            smooth_core::gpu::Thermal::Warm => (tr("Warm"), c.warn),
+                            smooth_core::gpu::Thermal::Hot => (tr("Hot"), c.bad),
+                        };
+                        f.gap(6.0);
+                        f.sized(label, "Normal", 12.5, 600, col);
+                    }
+                }
+            }
         }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();
