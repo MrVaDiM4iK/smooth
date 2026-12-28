@@ -46,11 +46,17 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
+    if floats(st, w) {
         None
     } else {
         panel_owner(st, w)
     }
+}
+/// Whether a panel that could grow out of an island opens next to its button instead. Start always does: its button is
+/// among the apps, and the pill can be anywhere on the bar.
+pub fn floats(st: &State, w: &What) -> bool {
+    let start = *w == What::Start && st.cfg.bar.order.contains(&Island::Apps);
+    (st.cfg.bar.floating_panels || start) && panel_owner(st, w).is_some()
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -424,7 +430,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(st, w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if floats(st, w) => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -1019,16 +1025,19 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
-            for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Update] {
+            for what in [What::Home, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
             st.home_at_clock = true;
             assert_eq!(grows_from(&st, &What::Home), (!floating).then_some(Island::Status));
-            assert_eq!(grows_from(&st, &What::Start), (!floating).then_some(Island::Pill));
             st.home_at_clock = false;
+            assert_eq!(grows_from(&st, &What::Start), None);
         }
+        // Without the apps there is no button to open at.
+        st.cfg.bar.order.retain(|i| *i != Island::Apps);
+        assert_eq!(grows_from(&st, &What::Start), Some(Island::Pill));
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {
