@@ -157,6 +157,7 @@ pub enum Act {
     Open(What),
     Toggle(What),
     Close,
+    NextLayout,
     App(String),
     Windows(String),
     Launch(String),
@@ -384,6 +385,8 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    /// The keyboard layout in use, if there are several.
+    pub layout: Option<os::layouts::Layout>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -474,6 +477,7 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            layout: None,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
