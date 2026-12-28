@@ -28,3 +28,4 @@
 - A busy or damaged file no longer costs the to-dos, events or clipboard history.
 - Apps that were just installed get their icon.
 - The clock has no empty space at its right, and its divider is sharp at every scale.
+- Windows no longer go under the bar on the second screen after a start.

@@ -45,6 +45,8 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    /// Is the space for the bar still kept free?
+    Strip,
     Tip,
     /// Something dragged has rested on a place of the bar.
     Rest,
@@ -228,6 +230,8 @@ pub struct App {
     pub switch_all: Vec<isize>,
     /// Something was plugged in or out: look at the batteries twice.
     cells_again: bool,
+    /// How often the space for the bar was missing in a row.
+    strip_tries: u32,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -341,6 +345,7 @@ impl App {
             mru: vec![],
             switch_all: vec![],
             cells_again: false,
+            strip_tries: 0,
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -651,6 +656,7 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
+            Tick::Strip => self.check_strips(),
             Tick::Tip => self.show_tip(),
             Tick::Rest => self.rested(),
             Tick::Unhover => self.unhovered(),
@@ -854,11 +860,9 @@ impl App {
                 self.reserve();
                 self.after(Tick::Cover, 1500);
             }
-            Ev::Strip => {
-                for s in &mut self.screens {
-                    s.check_strip(&self.st);
-                }
-            }
+            // Often it comes right after we asked for the space ourselves, when it is too early to tell.
+            Ev::Strip if !self.waiting(Tick::Strip) => self.after(Tick::Strip, 300),
+            Ev::Strip => {}
             Ev::Ending => {
                 self.screen_time();
                 self.save();
@@ -1458,6 +1462,23 @@ impl App {
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
+        }
+        self.strip_tries = 0;
+        self.cancel(Tick::Strip);
+        if on {
+            self.after(Tick::Strip, 1200);
+        }
+    }
+    /// While Explorer hides its own taskbar it can forget what we asked for, without a word. So look again until the space
+    /// is there on every screen, but not forever.
+    fn check_strips(&mut self) {
+        let mut missing = false;
+        for s in &mut self.screens {
+            missing |= s.check_strip(&self.st);
+        }
+        self.strip_tries = if missing { self.strip_tries + 1 } else { 0 };
+        if missing && self.strip_tries < 8 {
+            self.later(Tick::Strip, 1200);
         }
     }
 

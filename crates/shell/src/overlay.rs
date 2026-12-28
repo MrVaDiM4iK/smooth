@@ -290,16 +290,19 @@ impl Overlay {
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
         self.strip_at = Some(Instant::now());
     }
-    /// Re-apply the reserved strip if Explorer dropped it from this screen's work area.
-    pub fn check_strip(&mut self, st: &State) {
-        if self.strip.is_none() || self.strip_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
-            return;
+    /// Re-apply the reserved strip if Explorer dropped it from this screen's work area. Returns whether it is missing.
+    pub fn check_strip(&mut self, st: &State) -> bool {
+        if self.strip.is_none() {
+            return false;
         }
         let height = (layout::strip(st.cfg.bar.margin) * self.scale).round() as i32;
         let top = st.cfg.bar.edge == Edge::Top;
-        if smooth_platform::taskbar::work_area(self.m.id).is_some_and(|w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height)) {
+        let missing = smooth_platform::taskbar::work_area(self.m.id).is_some_and(|w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height));
+        // Explorer may still be busy with the last time.
+        if missing && self.strip_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
             self.reserve(st, true);
         }
+        missing
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
