@@ -51,6 +51,8 @@ pub enum Ev {
     Clipboard,
     Settings(u32),
     Display,
+    /// Something was plugged in or out.
+    Devices,
     /// Woke up from sleep.
     Resumed,
     /// The screen went on or off, or the session was locked or unlocked.
@@ -257,6 +259,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
             WM_SETTINGCHANGE => push(Ev::Settings(w.0 as u32)),
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
+            WM_DEVICECHANGE if w.0 as u32 == DBT_DEVNODES_CHANGED => {
+                push(Ev::Devices);
+                return LRESULT(1);
+            }
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
                 PBT_POWERSETTINGCHANGE => {
