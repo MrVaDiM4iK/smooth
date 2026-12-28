@@ -390,6 +390,8 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    /// Recent GPU load readings, for the sparkline in its popover.
+    pub gpu_hist: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
@@ -484,6 +486,7 @@ impl State {
             layout: None,
             stats: Default::default(),
             cpu: Default::default(),
+            gpu_hist: Default::default(),
             traffic: Default::default(),
             top: vec![],
             notes: vec![],

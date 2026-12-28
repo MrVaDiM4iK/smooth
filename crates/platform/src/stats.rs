@@ -28,6 +28,8 @@ pub struct Stats {
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
+    /// The graphics card, when asked for; all `None` when it was not.
+    pub gpu: smooth_core::gpu::Gpu,
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
@@ -49,6 +51,27 @@ pub struct Sampler {
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
     top_at: Option<Instant>,
+    /// The PDH query of GPU engine use, opened on the first reading.
+    gpu_query: Option<windows::Win32::System::Performance::PDH_HQUERY>,
+    gpu_counter: Option<windows::Win32::System::Performance::PDH_HCOUNTER>,
+    gpu_vram_counter: Option<windows::Win32::System::Performance::PDH_HCOUNTER>,
+    /// The D3DKMT adapter handle of the card being shown, and its LUID.
+    temp_adapter: Option<(u32, (u32, u32))>,
+}
+
+impl Drop for Sampler {
+    fn drop(&mut self) {
+        if let Some(q) = self.gpu_query.take() {
+            unsafe {
+                let _ = windows::Win32::System::Performance::PdhCloseQuery(q);
+            }
+        }
+        if let Some((h, _)) = self.temp_adapter.take() {
+            unsafe {
+                let _ = windows::Wdk::Graphics::Direct3D::D3DKMTCloseAdapter(&windows::Wdk::Graphics::Direct3D::D3DKMT_CLOSEADAPTER { hAdapter: h });
+            }
+        }
+    }
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -64,7 +87,7 @@ fn cpu_times() -> (u64, u64) {
 }
 
 impl Sampler {
-    pub fn sample(&mut self, disks: bool, disk_activity: bool) -> Stats {
+    pub fn sample(&mut self, disks: bool, disk_activity: bool, gpu: bool) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -87,7 +110,15 @@ impl Sampler {
         } else {
             self.drives.clear();
         }
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
+        Stats {
+            cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 },
+            mem_used: m.ullTotalPhys - m.ullAvailPhys,
+            mem_total: m.ullTotalPhys,
+            disks: list,
+            gpu: if gpu { self.gpu() } else { Default::default() },
+            down,
+            up,
+        }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -100,6 +131,134 @@ impl Sampler {
             d.busy = self.drives.get(&n).map_or(0.0, |was| busy(*was, now));
         }
         self.drives = seen;
+    }
+
+    /// One reading of the graphics card. Load and dedicated memory from PDH,
+    /// the memory total (dedicated only, never shared system memory) from
+    /// DXGI, temperature from the kernel adapter perf data.
+    fn gpu(&mut self) -> smooth_core::gpu::Gpu {
+        let (total, luid, dxgi_used) = adapter();
+        let load = self.gpu_load(luid);
+        let used = self.gpu_dedicated(luid).or(dxgi_used);
+        let temp_c = luid.and_then(|l| self.gpu_temp(l));
+        smooth_core::gpu::Gpu { load, vram_used: used, vram_total: total, temp_c }
+    }
+
+    /// GPU load as Task Manager reckons it for this adapter: engines of a
+    /// type added, the busiest type taken (see `core::gpu::load_from_engines`).
+    fn gpu_load(&mut self, luid: Option<(u32, u32)>) -> Option<f32> {
+        let c = self.gpu_counter.or_else(|| {
+            let c = self.add_counter(w!(r"\GPU Engine(*)\Utilization Percentage"))?;
+            self.gpu_counter = Some(c);
+            Some(c)
+        })?;
+        smooth_core::gpu::load_from_engines(&self.gpu_values(c)?, luid)
+    }
+
+    /// Dedicated video memory in use, for this adapter's LUID when its
+    /// instances can be told apart, everything added together otherwise.
+    fn gpu_dedicated(&mut self, luid: Option<(u32, u32)>) -> Option<u64> {
+        let c = self.gpu_vram_counter.or_else(|| {
+            let c = self.add_counter(w!(r"\GPU Adapter Memory(*)\Dedicated Usage"))?;
+            self.gpu_vram_counter = Some(c);
+            Some(c)
+        })?;
+        let items = self.gpu_values(c)?;
+        if let Some(luid) = luid {
+            if let Some(v) = smooth_core::gpu::dedicated_for(&items, luid) {
+                return Some(v);
+            }
+        }
+        let sum: f64 = items.iter().map(|(_, v)| *v).filter(|v| *v > 0.0).sum();
+        (sum > 0.0).then_some(sum as u64)
+    }
+
+    /// Core temperature as the kernel adapter perf data tells it, in tenths
+    /// of a degree. Only an adapter we could open gives one.
+    fn gpu_temp(&mut self, luid: (u32, u32)) -> Option<f32> {
+        use windows::Wdk::Graphics::Direct3D::*;
+        unsafe {
+            if !matches!(self.temp_adapter, Some((_, l)) if l == luid) {
+                if let Some((h, _)) = self.temp_adapter.take() {
+                    let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: h });
+                }
+                let mut open = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: windows::Win32::Foundation::LUID { LowPart: luid.0, HighPart: luid.1 as i32 }, hAdapter: 0 };
+                if D3DKMTOpenAdapterFromLuid(&mut open).0 != 0 {
+                    return None;
+                }
+                self.temp_adapter = Some((open.hAdapter, luid));
+            }
+            let h = self.temp_adapter?.0;
+            let mut perf = D3DKMT_ADAPTER_PERFDATA::default();
+            let mut query = D3DKMT_QUERYADAPTERINFO {
+                hAdapter: h,
+                Type: KMTQAITYPE_ADAPTERPERFDATA,
+                pPrivateDriverData: std::ptr::from_mut(&mut perf).cast(),
+                PrivateDriverDataSize: size_of::<D3DKMT_ADAPTER_PERFDATA>() as u32,
+            };
+            if D3DKMTQueryAdapterInfo(&mut query).0 != 0 {
+                return None;
+            }
+            smooth_core::gpu::temp_c(perf.Temperature)
+        }
+    }
+
+    fn add_counter(&mut self, path: windows::core::PCWSTR) -> Option<windows::Win32::System::Performance::PDH_HCOUNTER> {
+        use windows::Win32::System::Performance::*;
+        unsafe {
+            let q = self.ensure_gpu_query()?;
+            let mut c = PDH_HCOUNTER::default();
+            if PdhAddEnglishCounterW(q, path, 0, &mut c) != 0 {
+                return None;
+            }
+            // A first collection primes percentage counters, which need two looks.
+            let _ = PdhCollectQueryData(q);
+            Some(c)
+        }
+    }
+
+    fn ensure_gpu_query(&mut self) -> Option<windows::Win32::System::Performance::PDH_HQUERY> {
+        use windows::Win32::System::Performance::*;
+        unsafe {
+            if self.gpu_query.is_none() {
+                let mut q = PDH_HQUERY::default();
+                if PdhOpenQueryW(PCWSTR::null(), 0, &mut q) != 0 {
+                    return None;
+                }
+                self.gpu_query = Some(q);
+            }
+            self.gpu_query
+        }
+    }
+
+    /// Every instance of a PDH counter, freshly collected, names included.
+    fn gpu_values(&mut self, c: windows::Win32::System::Performance::PDH_HCOUNTER) -> Option<Vec<(String, f64)>> {
+        use windows::Win32::System::Performance::*;
+        unsafe {
+            if PdhCollectQueryData(self.gpu_query?) != 0 {
+                return None;
+            }
+            let mut size = 0u32;
+            let mut count = 0u32;
+            PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut count, None);
+            if size == 0 || count == 0 {
+                return None;
+            }
+            let mut buf = vec![0u8; size as usize];
+            if PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut count, Some(buf.as_mut_ptr().cast())) != 0 {
+                return None;
+            }
+            let item = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+            let mut out = Vec::with_capacity(count as usize);
+            for i in 0..count as usize {
+                let it = &*buf.as_ptr().add(i * item).cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+                if it.FmtValue.CStatus == 0 && it.FmtValue.Anonymous.doubleValue.is_finite() {
+                    let name = if it.szName.is_null() { String::new() } else { it.szName.to_string().unwrap_or_default() };
+                    out.push((name, it.FmtValue.Anonymous.doubleValue));
+                }
+            }
+            Some(out)
+        }
     }
 
     /// Drop cached per-process timings so reopening the widget starts fresh.
@@ -159,6 +318,32 @@ impl Sampler {
         }
         out.truncate(n);
         out
+    }
+}
+
+/// The card to show: its dedicated memory total (never the shared system
+/// memory a budget folds in), its LUID, and DXGI's own usage as a fallback.
+/// A discrete card wins over an integrated one by dedicated memory.
+fn adapter() -> (Option<u64>, Option<(u32, u32)>, Option<u64>) {
+    use smooth_core::gpu::Adapter;
+    use windows::Win32::Graphics::Dxgi::*;
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return (None, None, None) };
+        let mut found: Vec<(Adapter, Option<IDXGIAdapter3>)> = vec![];
+        for i in 0..16u32 {
+            let Ok(adapter) = factory.EnumAdapters1(i) else { break };
+            let Ok(desc) = adapter.GetDesc1() else { continue };
+            let software = desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
+            let info = Adapter { dedicated: desc.DedicatedVideoMemory as u64, luid: (desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart as u32), software };
+            found.push((info, adapter.cast().ok()));
+        }
+        let Some(at) = smooth_core::gpu::pick_adapter(&found.iter().map(|(a, _)| *a).collect::<Vec<_>>()) else { return (None, None, None) };
+        let (info, adapter) = &found[at];
+        let used = adapter.as_ref().and_then(|a| {
+            let mut mem = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            a.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut mem).ok().map(|()| mem.CurrentUsage)
+        });
+        ((info.dedicated > 0).then_some(info.dedicated), Some(info.luid), used)
     }
 }
 
@@ -250,7 +435,9 @@ mod tests {
         assert_eq!(process_cpu(None, 10, 50, 100), 0.0);
         assert_eq!(process_cpu(Some((10, 20)), 10, 45, 100), 0.25);
         assert_eq!(process_cpu(Some((10, 20)), 99, 45, 100), 0.0);
-        let mut s = Sampler { process_total: 123, top_at: Some(Instant::now()), ..Default::default() };
+        let mut s = Sampler::default();
+        s.process_total = 123;
+        s.top_at = Some(Instant::now());
         s.per_process.insert(42, (10, 20));
         s.clear_top();
         assert!(s.per_process.is_empty());
@@ -261,8 +448,9 @@ mod tests {
     fn sample_skips_disks_and_clears_drive_history_when_unused() {
         let mut s = Sampler::default();
         s.drives.insert(0, (10, 20));
-        let out = s.sample(false, false);
+        let out = s.sample(false, false, false);
         assert!(out.disks.is_empty());
+        assert_eq!(out.gpu, Default::default());
         assert!(s.drives.is_empty());
     }
 }
