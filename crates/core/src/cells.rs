@@ -174,6 +174,33 @@ pub fn keychron_name(pid: u16) -> &'static str {
     }
 }
 
+/// A question for a mouse on a Compx receiver (Kysona, Attack Shark, VXE and others): 3 is whether it is there, 4 its battery.
+/// Only asks, changes nothing. The protocol is that of `hid-kysona` in Linux.
+pub fn kysona_ask(what: u8) -> [u8; 17] {
+    let mut m = [0; 17];
+    (m[0], m[1]) = (0x08, what);
+    m[16] = kysona_sum(&m[..16]);
+    m
+}
+fn kysona_sum(m: &[u8]) -> u8 {
+    m.iter().fold(0x55, |s: u8, b| s.wrapping_sub(*b))
+}
+/// The collection such a receiver answers on.
+pub fn kysona_talks(vid: u16, input: u16, output: u16) -> bool {
+    vid == 0x3554 && input == 17 && output == 17
+}
+/// What it says to that question: the bytes that matter. `None`: this report is about something else.
+fn kysona(r: &[u8], what: u8) -> Option<&[u8]> {
+    (r.len() >= 17 && r[0] == 0x08 && r[1] == what && r[16] == kysona_sum(&r[..16])).then(|| &r[6..10])
+}
+/// Whether the mouse is awake and in reach.
+pub fn kysona_there(r: &[u8]) -> Option<bool> {
+    kysona(r, 3).map(|v| v[0] != 0)
+}
+pub fn kysona_level(r: &[u8]) -> Option<(u8, bool)> {
+    kysona(r, 4).filter(|v| v[0] <= 100).map(|v| (v[0], v[1] != 0))
+}
+
 pub fn razer_percent(raw: u8) -> u8 {
     ((raw as u16 * 100 + 127) / 255) as u8
 }
@@ -261,6 +288,17 @@ pub fn merge(mut cells: Vec<Cell>) -> Vec<Cell> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_mouse_on_a_compx_receiver() {
+        assert_eq!(kysona_ask(4), [8, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x49]);
+        let mut r = kysona_ask(4);
+        (r[6], r[7], r[8], r[9]) = (75, 1, 0x0F, 0xA9);
+        assert_eq!(kysona_level(&r), None, "the sum is wrong");
+        r[16] = kysona_sum(&r[..16]);
+        assert_eq!((kysona_level(&r), kysona_there(&r)), (Some((75, true)), None));
+        assert_eq!((kysona_there(&kysona_ask(3)), kysona_level(&r[..9])), (Some(false), None));
+        assert!(kysona_talks(0x3554, 17, 17) && !kysona_talks(0x3554, 8, 0) && !kysona_talks(0x046D, 17, 17));
+    }
 
     #[test]
     fn hid_values_become_a_percentage() {

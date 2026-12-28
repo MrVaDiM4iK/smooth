@@ -96,6 +96,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         "bar" => return Some(vec![]),
+        "bar-clock" => {
+            st.cfg.general.windows_clock = true;
+            st.cfg.bar.order = vec![Island::Cpu, Island::Gpu, Island::Pill, Island::Apps, Island::Batteries, Island::Status];
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "spotify" | "spotify-saved" | "spotify-warning" => {
             st.track.as_mut()?.app = "Spotify.exe".into();

@@ -459,6 +459,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+                if st.cfg.general.windows_clock {
+                    let (time, date) = (st.clock(minutes(st.now)), smooth_platform::util::short_date(day.y, day.m, day.d));
+                    let wide = |s: &str| f.sh.measure(s, 12.0, 500, None).0;
+                    let w = wide(&time).max(wide(&st.clock(20 * 60))).max(wide(&date)).ceil() + 2.0;
+                    return f.add(w, |ui, r| {
+                        ui.right(&time, rect(r.x, 4.0, r.w, 16.0), 12.0, 500, c.text);
+                        ui.right(&date, rect(r.x, 20.0, r.w, 16.0), 12.0, 500, c.text);
+                    });
+                }
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);

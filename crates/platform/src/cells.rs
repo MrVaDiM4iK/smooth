@@ -10,28 +10,35 @@ use windows::Win32::System::LibraryLoader::*;
 pub fn start(post: Post<Vec<Cell>>) -> Sender<()> {
     let (tx, rx) = channel();
     crate::util::thread("cells", move || {
-        let mut mouse = None;
+        let mut last = Last::default();
         while rx.recv().is_ok() {
             while rx.try_recv().is_ok() {}
-            post(look(&mut mouse));
+            post(look(&mut last));
         }
     });
     tx
 }
 
 pub fn read() -> Vec<Cell> {
-    look(&mut None)
+    look(&mut Last::default())
 }
 
-/// `mouse` is the last level of a Keychron mouse, and when that was.
-fn look(mouse: &mut Option<(Cell, Instant)>) -> Vec<Cell> {
+/// The last level of mice that say nothing while they sleep, and when that was.
+#[derive(Default)]
+struct Last {
+    keychron: Option<(Cell, Instant)>,
+    kysona: Option<(Cell, Instant)>,
+}
+
+fn look(last: &mut Last) -> Vec<Cell> {
     let hid = hid::list();
     let mut out = vec![];
     bluetooth(&mut out);
     playstation(&hid, &mut out);
     logitech(&hid, &mut out);
     centurion(&hid, &mut out);
-    keychron(&hid, &mut out, mouse);
+    keychron(&hid, &mut out, &mut last.keychron);
+    kysona(&hid, &mut out, &mut last.kysona);
     razer(&hid, &mut out);
     hyperx(&hid, &mut out);
     steelseries(&hid, &mut out);
@@ -243,6 +250,29 @@ fn keychron(hid: &[Coll], out: &mut Vec<Cell>, last: &mut Option<(Cell, Instant)
         return;
     }
     // It sleeps after a few minutes and then says nothing. Its level is still what it was.
+    match last {
+        Some((cell, at)) if there && at.elapsed() < Duration::from_secs(3600) => out.push(Cell { charging: false, ..cell.clone() }),
+        _ => *last = None,
+    }
+}
+
+fn kysona(hid: &[Coll], out: &mut Vec<Cell>, last: &mut Option<(Cell, Instant)>) {
+    let mut there = false;
+    for c in hid.iter().filter(|c| cells::kysona_talks(c.vid, c.input, c.output)) {
+        there = true;
+        let Some(dev) = Dev::open(&c.path, true) else { continue };
+        // Asleep the receiver answers for it, and what it says about the battery then is not to be trusted.
+        if talk(&dev, &cells::kysona_ask(3), 500, cells::kysona_there) == Some(false) {
+            continue;
+        }
+        let Some((percent, charging)) = talk(&dev, &cells::kysona_ask(4), 500, cells::kysona_level) else { continue };
+        let name = ["Dongle", "Receiver", "2.4G"].iter().fold(c.product.trim(), |n, s| n.trim_end_matches(s).trim_end());
+        let name = if name.is_empty() { "Mouse" } else { name };
+        let cell = Cell { id: format!("kysona:{:04x}:{:04x}", c.vid, c.pid), name: name.into(), kind: Kind::Mouse, percent, charging, coarse: false };
+        *last = Some((cell.clone(), Instant::now()));
+        out.push(cell);
+        return;
+    }
     match last {
         Some((cell, at)) if there && at.elapsed() < Duration::from_secs(3600) => out.push(Cell { charging: false, ..cell.clone() }),
         _ => *last = None,
