@@ -193,6 +193,8 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// Distance between the bar and the edge of the screen, in units of the interface.
+    pub margin: f32,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -225,6 +227,8 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const MARGIN_MIN: f32 = 0.0;
+    pub const MARGIN_MAX: f32 = 40.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -346,6 +350,7 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
+            margin: 8.0,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -457,6 +462,7 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.bar.margin = if self.bar.margin.is_finite() { self.bar.margin.clamp(Bar::MARGIN_MIN, Bar::MARGIN_MAX).round() } else { 8.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -537,6 +543,20 @@ mod tests {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
+    }
+    #[test]
+    fn the_bar_margin_stays_sane() {
+        let c = Config::parse("[bar]\nmargin = 20.0\n");
+        assert_eq!(c.bar.margin, 20.0);
+        for (raw, fixed) in [("-4.0", 0.0), ("90.0", Bar::MARGIN_MAX), ("7.6", 8.0), ("\"lots\"", 8.0)] {
+            let c = Config::parse(&format!("[bar]\nmargin = {raw}\n"));
+            assert_eq!(c.bar.margin, fixed, "margin = {raw}");
+        }
+        // The non-finite branch has no TOML literal; it is reached by a hand-built value.
+        let mut c = Config::default();
+        c.bar.margin = f32::NAN;
+        c.repair();
+        assert_eq!(c.bar.margin, 8.0);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {
