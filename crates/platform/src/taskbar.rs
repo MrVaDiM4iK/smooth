@@ -38,6 +38,11 @@ pub fn explorer_bars() -> Vec<HWND> {
     out
 }
 
+/// The same, to tell whether they are still the ones from before.
+pub fn bars() -> Vec<isize> {
+    explorer_bars().into_iter().map(crate::util::id).collect()
+}
+
 // Commands of Explorer's taskbar. Microsoft does not document the numbers. The official ways look for the first taskbar and may find
 // ours, or end in a message that no program can open this.
 const RUN: usize = 401;
@@ -212,7 +217,12 @@ pub fn cover_again() {
     ask(|| {
         if !RETURNED.load(SeqCst) && hidden() {
             explorer_bars().into_iter().for_each(clear);
-            set_state(ABS_AUTOHIDE);
+            // Saying it again makes Explorer work out all reserved space anew, and windows jump. It may also show its bars for
+            // that, which brings us here again.
+            let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32;
+            if state & ABS_AUTOHIDE == 0 {
+                set_state(ABS_AUTOHIDE);
+            }
             cover();
         }
     });

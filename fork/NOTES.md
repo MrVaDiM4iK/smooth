@@ -29,4 +29,5 @@
 - Apps that were just installed get their icon.
 - The clock has no empty space at its right, and its divider is sharp at every scale.
 - Windows no longer go under the bar on the second screen after a start.
-- Start opens above its own button, not at the music.
+- Start grows out of the apps, where its button is, not out of the music.
+- The space kept free for the bar no longer comes and goes for some seconds after a start.

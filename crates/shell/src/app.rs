@@ -232,6 +232,8 @@ pub struct App {
     cells_again: bool,
     /// How often the space for the bar was missing in a row.
     strip_tries: u32,
+    /// The taskbars of Explorer that know what we asked for.
+    bars: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -346,6 +348,7 @@ impl App {
             switch_all: vec![],
             cells_again: false,
             strip_tries: 0,
+            bars: vec![],
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -850,10 +853,19 @@ impl App {
                 }
             }
             Ev::Explorer => {
-                // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
                     taskbar::cover_again();
                 }
+                // Our own tray says this as well, to have the icons sent again. Then nothing was forgotten.
+                let bars = taskbar::bars();
+                if !bars.is_empty() && bars == self.bars {
+                    if !self.waiting(Tick::Strip) {
+                        self.after(Tick::Strip, 300);
+                    }
+                    return;
+                }
+                self.bars = bars;
+                // A new taskbar knows nothing about the old one, nor about our strips.
                 for s in &mut self.screens {
                     s.forget_strip();
                 }
@@ -1443,6 +1455,7 @@ impl App {
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
         if on && g.replace_taskbar {
+            self.bars = taskbar::bars();
             taskbar::hide();
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
@@ -1758,13 +1771,13 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if crate::overlay::floats(&self.st, &what) => Island::Apps,
+            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !crate::overlay::floats(&self.st, &what) {
+            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&self.st, &what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
