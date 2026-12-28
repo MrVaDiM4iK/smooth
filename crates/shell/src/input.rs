@@ -1155,7 +1155,8 @@ impl App {
             Key::Switch(back) => {
                 if self.switch_all.is_empty() {
                     self.windows();
-                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    let wins: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    self.switch_all = smooth_core::tasks::switch_order(&wins, &self.mru);
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);
@@ -1257,6 +1258,7 @@ impl App {
     }
     /// Do not activate a closing window when Alt is released before Windows refreshes the list.
     pub fn close_switch_window(&mut self, h: isize) {
+        self.mru.retain(|&x| x != h);
         if !smooth_core::tasks::remove_switch_window(&mut self.switch_all, &mut self.st.switch, &mut self.st.selected, h) {
             return;
         }

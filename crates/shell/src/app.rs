@@ -224,6 +224,7 @@ pub struct App {
     pub tray_click: Option<(usize, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
+    pub mru: Vec<isize>,
     pub switch_all: Vec<isize>,
     /// Something was plugged in or out: look at the batteries twice.
     cells_again: bool,
@@ -337,6 +338,7 @@ impl App {
             failed: 0,
             tray_click: None,
             starting: vec![],
+            mru: vec![],
             switch_all: vec![],
             cells_again: false,
             pasting: None,
@@ -867,8 +869,12 @@ impl App {
     }
 
     fn shell(&mut self, code: u32, h: isize) {
+        const DESTROYED: u32 = 2;
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
+        if code == DESTROYED {
+            self.mru.retain(|&x| x != h);
+        }
         if code == FLASH && self.pass_to(h) {
             return;
         }
@@ -952,6 +958,7 @@ impl App {
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
         }
+        smooth_core::tasks::record_mru(&mut self.mru, h);
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
