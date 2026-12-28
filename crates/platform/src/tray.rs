@@ -22,6 +22,8 @@ pub struct Icon {
     guid: u128,
     /// Window handles, list positions and tooltips can all change during a session.
     pub pin_key: String,
+    /// Executable name for matching native menus even on GUID-based icons.
+    pub program: String,
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
@@ -174,6 +176,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             // A program that names its icon by GUID may leave its window out of later requests.
             // Keep the one we know, or the icon is taken for dead and removed.
             if r.hwnd != 0 {
+                if at.is_none() || r.hwnd != o.hwnd {
+                    o.program = crate::util::process_path(crate::wins::pid(hwnd(r.hwnd))).and_then(|path| path.rsplit('\\').next().map(str::to_owned)).unwrap_or_default();
+                }
                 (o.hwnd, o.uid) = (r.hwnd, r.uid);
             }
             if r.flags & NIF_MESSAGE.0 != 0 {

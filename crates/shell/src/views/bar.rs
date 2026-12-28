@@ -1,4 +1,5 @@
 //! The bar: the islands and the pill at rest.
+use crate::communications::{shortcuts, Client, Target};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
@@ -19,6 +20,7 @@ pub const PILL_H: f32 = H;
 const TEXT_Y: f32 = (PILL_H - 34.0) / 2.0;
 const LINE: f32 = 17.0;
 pub const SLOT: f32 = 42.0;
+pub const COMPACT: f32 = 44.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -77,6 +79,20 @@ pub fn pill_height(st: &State) -> f32 {
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
+    let a = ui.p.area();
+    if i == Island::Privacy && a.w <= COMPACT + 1.0 {
+        // A single shortcut fits in full. On a narrow screen keep
+        // every control reachable from one Quick settings button.
+        if call_width(st, false) <= 32.0 {
+            draw_calls(ui, a.center(32.0, 32.0), false);
+        } else {
+            ui.p.icon(g::HEADPHONES, a, 17.0, c.accent);
+            let s = ui.spot(a, tr("Call controls"), a.h / 2.0, Act::Toggle(What::Quick(Quick::Main)));
+            s.tip = Some(tr("Call controls").into());
+            s.alt = Act::Open(What::Menu(Menu::Bar));
+        }
+        return;
+    }
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
@@ -152,7 +168,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Status | Island::Apps | Island::Tray | Island::Privacy => None,
     }
 }
 
@@ -289,6 +305,98 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+const VOICE_WIDTH: f32 = 96.0;
+
+/// Shared with Quick settings, including when only a compact status button fits.
+fn voice_controls(ui: &mut Ui, mut r: Rect, call: smooth_platform::voice::Discord) {
+    use smooth_platform::voice::Button;
+    let (st, c) = (ui.st, ui.c);
+    ui.p.fill(r, 14.0, c.accent.alpha(0.13));
+    let logo = r.cut_left(32.0);
+    let id = st.owner.get(&call.window).map(String::as_str).unwrap_or("com.squirrel.Discord.Discord");
+    if let Some(icon) = st.icon(id) {
+        ui.p.image_fit(&icon, logo.center(18.0, 18.0), 1.0);
+    } else {
+        ui.center("D", logo, 13.0, 600, c.text);
+    }
+    let spot = ui.spot(logo, "Discord", 12.0, Act::ShowDiscord);
+    spot.tip = Some(tr("Discord voice chat").into());
+    spot.alt = Act::Open(What::Quick(Quick::Sound));
+    for (button, glyph) in [(Button::Mic, g::MIC), (Button::Deafen, g::HEADPHONES)] {
+        let b = r.cut_left(32.0);
+        let on = call.on(button);
+        let name = match (button, on) {
+            (Button::Mic, false) => tr("Mute in Discord"),
+            (Button::Mic, true) => tr("Unmute in Discord"),
+            (Button::Deafen, false) => tr("Deafen in Discord"),
+            (Button::Deafen, true) => tr("Undeafen in Discord"),
+        };
+        if on {
+            ui.p.fill(b.inset(1.0, 1.0), 12.0, c.bad.alpha(0.16));
+        }
+        ui.p.icon(glyph, b, 15.0, if on { c.bad } else { c.text });
+        if on {
+            let (x, y) = (b.cx(), b.cy());
+            ui.p.line((x - 7.5, y - 7.5), (x + 7.5, y + 7.5), 1.8, c.bad);
+        }
+        let s = ui.spot(b, name, 12.0, Act::Voice(call, button));
+        s.role = Role::Toggle(on);
+        s.tip = Some(name.into());
+        s.alt = Act::Open(What::Quick(Quick::Sound));
+    }
+}
+
+fn client_button(ui: &mut Ui, r: Rect, client: Client, target: Target, quick: bool) {
+    let st = ui.st;
+    let (key, tip) = match target {
+        Target::Tray(i) => {
+            let tip = if client == Client::Fluxer { tr("Fluxer menu · Mute and deafen in voice chat").into() } else { format!("{} · {}", client.name(), tr("Menu")) };
+            (Some(format!("tray:{i}")), tip)
+        }
+        Target::Window(h, _) => {
+            let key = st.owner.get(&h).cloned().or_else(|| st.wins.iter().find(|w| w.hwnd == h && !w.exe.is_empty()).map(|w| w.exe.clone()));
+            (key, format!("{} · {}", client.name(), tr("Open")))
+        }
+    };
+    let icon = r.center(18.0, 18.0);
+    if let Some(image) = key.and_then(|k| st.icon(&k)) {
+        ui.p.image_fit(&image, icon, 1.0);
+    } else {
+        let label = match client {
+            Client::Teams => "T",
+            Client::TeamSpeak => "TS",
+            Client::Zoom => "Z",
+            Client::Webex => "W",
+            Client::Fluxer => "F",
+        };
+        ui.center(label, r, 12.0, 600, ui.c.text);
+    }
+    let act = Act::Communication(client, target, quick);
+    let s = ui.spot(r, &tip, 12.0, act.clone());
+    s.alt = act;
+    s.tip = Some(tip);
+}
+
+pub(super) fn call_width(st: &State, quick: bool) -> f32 {
+    let count = shortcuts(st, quick).count();
+    let discord = st.cfg.bar.call_controls && st.discord.is_some();
+    let gap = if discord && count > 0 { 4.0 } else { 0.0 };
+    gap + count as f32 * 32.0 + if discord { VOICE_WIDTH } else { 0.0 }
+}
+
+pub(super) fn draw_calls(ui: &mut Ui, mut r: Rect, quick: bool) {
+    let st = ui.st;
+    if let Some(call) = st.discord.filter(|_| st.cfg.bar.call_controls) {
+        voice_controls(ui, r.cut_left(VOICE_WIDTH), call);
+        if r.w > 0.0 {
+            r.cut_left(4.0);
+        }
+    }
+    for (client, target) in shortcuts(st, quick) {
+        client_button(ui, r.cut_left(32.0), client, target, quick);
+    }
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -297,6 +405,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Privacy => {
+            let w = call_width(st, false);
+            if w > 0.0 {
+                f.add(w + 12.0, |ui, r| draw_calls(ui, r.center(w, 32.0), false));
+            }
+            return;
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -896,6 +1011,92 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn fluxer_requires_the_native_tray_owner_and_matches_only_its_own_capture() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.tip = "Fluxer".into();
+        icon.program = "FakeFluxer.exe".into();
+        icon.image = Some(std::sync::Arc::new(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![0; 4] }));
+        st.tray.push(icon);
+        assert_eq!(Client::Fluxer.shortcut(&st, true), None);
+        st.tray[0].program = "Fluxer.exe".into();
+        assert_eq!(Client::Fluxer.shortcut(&st, true), Some(Target::Tray(0)));
+        st.in_use.microphone.push("recorder.exe".into());
+        assert_eq!(Client::Fluxer.shortcut(&st, false), None);
+        st.in_use.microphone.push(r"C:\Apps\FLUXER.exe".into());
+        assert_eq!(Client::Fluxer.shortcut(&st, false), Some(Target::Tray(0)));
+        assert_eq!(call_width(&st, false), 32.0);
+        st.cfg.bar.call_controls = false;
+        assert_eq!(Client::Fluxer.shortcut(&st, true), None);
+    }
+
+    #[test]
+    fn call_controls_are_stable_and_mic_use_alone_does_not_mean_discord() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let privacy = |st: &State| size(st, &sh, ctx, Island::Privacy);
+        assert_eq!(privacy(&st), (0.0, H));
+        st.in_use.microphone.push("Recorder.exe".into());
+        assert_eq!(privacy(&st), (0.0, H));
+        st.discord = Some(smooth_platform::voice::Discord { window: 1, pid: 1, muted: false, deafened: false });
+        let call = privacy(&st);
+        assert_eq!(call, (VOICE_WIDTH + 12.0, H));
+        st.discord.as_mut().unwrap().muted = true;
+        st.discord.as_mut().unwrap().deafened = true;
+        assert_eq!(privacy(&st), call);
+        st.in_use.microphone.clear();
+        assert_eq!(privacy(&st), call);
+        st.cfg.bar.call_controls = false;
+        assert_eq!(privacy(&st), (0.0, H));
+    }
+
+    #[test]
+    fn call_targets_are_separate_even_with_concurrent_apps() {
+        use smooth_platform::{voice, wins};
+        use windows::Win32::System::WinRT::*;
+        let _guard = crate::GRAPHICS_TEST.lock().unwrap();
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let show = |st: &State, which, compact| {
+            let w = if compact { COMPACT } else { size(st, &gfx.shared, ctx, which).0 };
+            let mut spots = vec![];
+            gfx.offscreen(w as u32, H as u32, 1.0, |p| {
+                let mut ui = Ui::new(p, st, ctx);
+                draw(&mut ui, which);
+                spots = ui.out.spots;
+            })
+            .unwrap();
+            assert!(spots.iter().all(|s| s.r.x >= 0.0 && s.r.right() <= w));
+            assert!(spots.windows(2).all(|a| a[0].r.right() <= a[1].r.x));
+            spots
+        };
+        st.in_use.microphone.extend(["ms-teams.exe".into(), "Teamspeak.exe".into()]);
+        st.in_use.camera.push("Camera.exe".into());
+        st.discord = Some(voice::Discord { window: 1, pid: 1, muted: false, deafened: true });
+        for (hwnd, exe) in [(2, "ms-teams.exe"), (3, "TeamSpeak.exe")] {
+            st.wins.push(wins::Win { hwnd, pid: 42, exe: exe.into(), aumid: String::new(), title: String::new(), minimized: true, monitor: 0 });
+        }
+        let controls = show(&st, Island::Privacy, false);
+        assert_eq!(controls.len(), 5);
+        assert!(matches!(controls[0].act, Act::ShowDiscord));
+        assert!(matches!(controls[1].act, Act::Voice(_, voice::Button::Mic)));
+        assert!(matches!(controls[2].act, Act::Voice(_, voice::Button::Deafen)));
+        assert!(matches!(controls[3].act, Act::Communication(Client::Teams, Target::Window(2, 42), false)));
+        assert!(matches!(controls[4].act, Act::Communication(Client::TeamSpeak, Target::Window(3, 42), false)));
+        assert!(matches!(show(&st, Island::Privacy, true)[0].act, Act::Toggle(What::Quick(Quick::Main))));
+        assert!(matches!(controls[1].alt, Act::Open(What::Quick(Quick::Sound))));
+    }
+
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

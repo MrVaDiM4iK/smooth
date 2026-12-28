@@ -32,6 +32,7 @@ pub enum Msg {
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     Cells(Vec<smooth_core::cells::Cell>),
+    Voice(os::voice::Update),
     InUse(os::privacy::InUse),
     Layout(Option<os::layouts::Layout>),
     Notes(os::notify::Event),
