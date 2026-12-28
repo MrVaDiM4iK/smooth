@@ -2,6 +2,7 @@
 @plural = one
 @decimal = ,
 @long_date = {month} {day}., {weekday}
+@full_date = {year}. {month} {day}., {weekday}
 @month_year = {year}. {month}
 @months = január|február|március|április|május|június|július|augusztus|szeptember|október|november|december
 @months_nominative = január|február|március|április|május|június|július|augusztus|szeptember|október|november|december
@@ -281,7 +282,7 @@ Large = Nagy
 Larger = Nagyobb
 Clock = Óra
 Date and time like Windows = Dátum és idő, mint a Windowsban
-The full date under the time = A teljes dátum az idő alatt
+Day and month as numbers. A click shows the full date and the seconds = A nap és a hónap számokkal. Kattintásra a teljes dátum és a másodpercek is látszanak
 Week starts on Monday = A hét hétfőn kezdődik
 Start with Windows = Indítás a Windows-szal
 Replace the taskbar = A tálca lecserélése

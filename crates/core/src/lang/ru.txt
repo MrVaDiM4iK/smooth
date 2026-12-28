@@ -2,6 +2,7 @@
 @plural = east-slavic
 @decimal = ,
 @long_date = {weekday}, {day} {month}
+@full_date = {weekday}, {day} {month} {year}
 @months = января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря
 @months_nominative = Январь|Февраль|Март|Апрель|Май|Июнь|Июль|Август|Сентябрь|Октябрь|Ноябрь|Декабрь
 @days = понедельник|вторник|среда|четверг|пятница|суббота|воскресенье
@@ -280,7 +281,7 @@ Large = Большой
 Larger = Крупнее
 Clock = Часы
 Date and time like Windows = Дата и время как в Windows
-The full date under the time = Полная дата под временем
+Day and month as numbers. A click shows the full date and the seconds = День и месяц цифрами. По клику видны полная дата и секунды
 Week starts on Monday = Начинать неделю с понедельника
 Start with Windows = Запускать вместе с Windows
 Replace the taskbar = Заменять панель задач

@@ -102,7 +102,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            // Which device it is does not show on the bar.
+            Island::Batteries if !s.detail.is_empty() => Some(s.detail.clone()),
+            Island::Batteries | Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
     }
@@ -127,7 +129,10 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
-        Island::Batteries => st.cells.iter().map(|c| format!("{} {}", c.name, smooth_core::i18n::percent(c.percent))).collect::<Vec<_>>().join(", "),
+        Island::Batteries => {
+            let one = |c: &smooth_core::cells::Cell| format!("{} {}{}", c.name, smooth_core::i18n::percent(c.percent), if c.charging { format!(" · {}", tr("Charging")) } else { String::new() });
+            st.cells.iter().map(one).collect::<Vec<_>>().join(", ")
+        }
         _ => String::new(),
     }
 }
@@ -460,18 +465,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 if st.cfg.general.windows_clock {
-                    let (time, date) = (st.clock(minutes(st.now)), smooth_platform::util::short_date(day.y, day.m, day.d));
-                    let wide = |s: &str| f.sh.measure(s, 12.0, 500, None).0;
-                    let w = wide(&time).max(wide(&st.clock(20 * 60))).max(wide(&date)).ceil() + 2.0;
-                    return f.add(w, |ui, r| {
-                        ui.right(&time, rect(r.x, 4.0, r.w, 16.0), 12.0, 500, c.text);
-                        ui.right(&date, rect(r.x, 20.0, r.w, 16.0), 12.0, 500, c.text);
-                    });
+                    f.text(&smooth_platform::util::day_month(day.y, day.m, day.d), 13.5, 600, c.text);
+                    f.gap(7.0);
+                    f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 14.0), 0.5, c.dim.alpha(0.55)));
+                    f.gap(8.0);
+                    return f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
                 }
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
+            if let Some(clock) = f.ui.as_mut().and_then(|ui| ui.out.spots.last_mut()) {
+                clock.tip = Some(smooth_core::i18n::capital(&smooth_core::i18n::full_date(day)));
+            }
             f.gap(6.0);
             return;
         }

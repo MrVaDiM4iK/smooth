@@ -169,7 +169,7 @@ pub struct General {
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
-    /// The time above the full date, as on the taskbar of Windows.
+    /// The date as numbers beside the time, `28.12 | 4:20`, and the year and the seconds in the panel.
     pub windows_clock: bool,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -226,9 +226,26 @@ pub struct Bar {
     pub call_controls: bool,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Islands that were switched off since the start, each with those that came after it.
+    #[serde(skip)]
+    pub left: Vec<(Island, Vec<Island>)>,
 }
 
 impl Bar {
+    /// Switch an island off, or on again in the place it had.
+    pub fn toggle_island(&mut self, i: Island) {
+        if let Some(at) = self.order.iter().position(|x| *x == i) {
+            self.left.retain(|l| l.0 != i);
+            self.left.push((i, self.order[at + 1..].to_vec()));
+            self.order.remove(at);
+            return;
+        }
+        let after = self.left.iter().position(|l| l.0 == i).map(|k| self.left.remove(k).1).unwrap_or_default();
+        let next = after.iter().find_map(|a| self.order.iter().position(|x| x == a));
+        // The button for the desktop is only in the corner while it is the last one.
+        let end = self.order.len() - usize::from(i != Island::ShowDesktop && self.order.last() == Some(&Island::ShowDesktop));
+        self.order.insert(next.unwrap_or(end), i);
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -383,6 +400,7 @@ impl Default for Bar {
             start_pins: None,
             call_controls: true,
             tray_pins: vec![],
+            left: vec![],
         }
     }
 }
@@ -541,6 +559,27 @@ mod tests {
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn an_island_comes_back_where_it_was() {
+        use Island::*;
+        let mut b = Bar { order: vec![Memory, Pill, Apps, Batteries, Tray, Status, ShowDesktop], ..Default::default() };
+        let was = b.order.clone();
+        for i in [Batteries, Memory, ShowDesktop] {
+            b.toggle_island(i);
+            assert!(!b.order.contains(&i));
+            b.toggle_island(i);
+            assert_eq!(b.order, was, "{i:?}");
+        }
+        // Also when its neighbour has gone in the meantime.
+        b.toggle_island(Batteries);
+        b.toggle_island(Tray);
+        b.toggle_island(Batteries);
+        assert_eq!(b.order, [Memory, Pill, Apps, Batteries, Status, ShowDesktop]);
+        // One that was never there goes to the end, but not past the corner.
+        b.toggle_island(Gpu);
+        assert_eq!(b.order[5..], [Gpu, ShowDesktop]);
     }
 
     #[test]

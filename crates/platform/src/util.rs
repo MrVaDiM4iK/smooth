@@ -63,6 +63,11 @@ pub fn to_local(utc: i64) -> i64 {
 pub fn local_now() -> i64 {
     to_local(now())
 }
+/// Milliseconds until the clock shows the next second, and a few more to be past it.
+pub fn to_next_second() -> u64 {
+    let past = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis());
+    1010 - past as u64
+}
 
 pub fn reg_u32(root: HKEY, path: &str, name: &str) -> Option<u32> {
     let (mut v, mut n) = (0u32, 4u32);
@@ -167,13 +172,15 @@ pub fn typed_languages() -> Vec<String> {
     let n = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(Some(&mut all)) };
     all.iter().take(n.max(0) as usize).map(|k| language_name(k.0 as usize as u16)).collect()
 }
-/// A day in the short form chosen in the region settings of Windows, such as `28.12.2026`.
-pub fn short_date(y: i32, m: u8, d: u8) -> String {
-    use windows::Win32::Globalization::{GetDateFormatEx, DATE_SHORTDATE};
+/// A day and its month as numbers, in the order chosen in the region settings of Windows, such as `28.12`.
+pub fn day_month(y: i32, m: u8, d: u8) -> String {
+    use windows::Win32::Globalization::{GetDateFormatEx, GetLocaleInfoEx, ENUM_DATE_FORMATS_FLAGS, LOCALE_SSHORTDATE};
     let day = windows::Win32::Foundation::SYSTEMTIME { wYear: y as u16, wMonth: m as u16, wDay: d as u16, ..Default::default() };
-    let mut b = [0u16; 80];
+    let (mut how, mut b) = ([0u16; 80], [0u16; 80]);
     // No name of a region means that of the user.
-    unsafe { GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, Some(&day), PCWSTR::null(), Some(&mut b), PCWSTR::null()) };
+    unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTDATE, Some(&mut how)) };
+    let how = smooth_core::date::without_year(&text(&how));
+    unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), Some(&day), &HSTRING::from(how), Some(&mut b), PCWSTR::null()) };
     text(&b)
 }
 pub fn system_look() -> SystemLook {

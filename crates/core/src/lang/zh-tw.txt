@@ -3,6 +3,7 @@
 @plural = one
 @decimal = .
 @long_date = {month}{day}日 {weekday}
+@full_date = {year}年{month}{day}日 {weekday}
 @month_year = {year}年{month}
 @months = 1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月
 @months_nominative = 1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月
@@ -283,7 +284,7 @@ Large = 大
 Larger = 特大
 Clock = 時鐘
 Date and time like Windows = 與 Windows 相同的日期和時間
-The full date under the time = 在時間下方顯示完整日期
+Day and month as numbers. A click shows the full date and the seconds = 以數字顯示月和日。點擊可查看完整日期和秒數
 Week starts on Monday = 每週從星期一開始
 Start with Windows = 隨 Windows 啟動
 Replace the taskbar = 取代工作列

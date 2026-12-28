@@ -2,6 +2,7 @@
 @plural = one-other
 @decimal = ,
 @long_date = {weekday}, {day}. {month}
+@full_date = {weekday}, {day}. {month} {year}
 @months = Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember
 @months_nominative = Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember
 @days = Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag
@@ -281,7 +282,7 @@ Large = Groß
 Larger = Sehr groß
 Clock = Uhr
 Date and time like Windows = Datum und Uhrzeit wie in Windows
-The full date under the time = Das volle Datum unter der Uhrzeit
+Day and month as numbers. A click shows the full date and the seconds = Tag und Monat als Zahlen. Ein Klick zeigt das volle Datum und die Sekunden
 Week starts on Monday = Woche beginnt am Montag
 Start with Windows = Mit Windows starten
 Replace the taskbar = Taskleiste ersetzen

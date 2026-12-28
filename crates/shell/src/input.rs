@@ -345,7 +345,7 @@ impl App {
             _ => None,
         };
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
+            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(|p| crate::overlay::panel_owner(&self.st, p)) == Some(i)));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
@@ -1336,7 +1336,7 @@ impl App {
             Act::Toggle(What::Start) => return None,
             Act::Window(w) if matches!(f.what, What::Windows(_)) => Over::Window(*w),
             _ if apps || matches!(f.what, What::Windows(_)) => Over::Beside,
-            _ if slot == Slot::Bar(Island::Pill) => Over::Pill,
+            _ if slot == Slot::Bar(Island::Pill) || slot == Slot::Bar(Island::Status) && f.what == What::Home => Over::Pill,
             _ => return None,
         };
         Some((over, r))

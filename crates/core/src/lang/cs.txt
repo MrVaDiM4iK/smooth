@@ -2,6 +2,7 @@
 @plural = czech
 @decimal = ,
 @long_date = {weekday} {day}. {month}
+@full_date = {weekday} {day}. {month} {year}
 @months = ledna|února|března|dubna|května|června|července|srpna|září|října|listopadu|prosince
 @months_nominative = Leden|Únor|Březen|Duben|Květen|Červen|Červenec|Srpen|Září|Říjen|Listopad|Prosinec
 @days = pondělí|úterý|středa|čtvrtek|pátek|sobota|neděle
@@ -281,7 +282,7 @@ Large = Velká
 Larger = Větší
 Clock = Hodiny
 Date and time like Windows = Datum a čas jako ve Windows
-The full date under the time = Celé datum pod časem
+Day and month as numbers. A click shows the full date and the seconds = Den a měsíc číslicemi. Kliknutím se zobrazí celé datum a sekundy
 Week starts on Monday = Týden začíná v pondělí
 Start with Windows = Spouštět s Windows
 Replace the taskbar = Nahradit hlavní panel

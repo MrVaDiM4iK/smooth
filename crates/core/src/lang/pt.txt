@@ -2,6 +2,7 @@
 @plural = french
 @decimal = ,
 @long_date = {weekday}, {day} de {month}
+@full_date = {weekday}, {day} de {month} de {year}
 @month_year = {month} de {year}
 @months = janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro
 @months_nominative = Janeiro|Fevereiro|Março|Abril|Maio|Junho|Julho|Agosto|Setembro|Outubro|Novembro|Dezembro
@@ -284,7 +285,7 @@ Large = Grande
 Larger = Maior
 Clock = Relógio
 Date and time like Windows = Data e hora como no Windows
-The full date under the time = A data completa abaixo da hora
+Day and month as numbers. A click shows the full date and the seconds = Dia e mês em números. Um clique mostra a data completa e os segundos
 Week starts on Monday = A semana começa na segunda-feira
 Start with Windows = Iniciar com o Windows
 Replace the taskbar = Substituir a barra de tarefas

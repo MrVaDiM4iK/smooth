@@ -53,11 +53,14 @@ impl App {
                 self.open(w, Some(at.monitor), from)
             }
             Act::Toggle(w) => {
-                if self.is_open(&w, at.monitor) && !self.soft {
+                // Home belongs to the pill and to the clock: the other one moves it there.
+                let clock = w == What::Home && at.slot == Slot::Bar(smooth_core::config::Island::Status);
+                if self.is_open(&w, at.monitor) && !self.soft && (w != What::Home || clock == self.st.home_at_clock) {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
-                    self.open(w, Some(at.monitor), from)
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&self.st, &w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    self.open(w, Some(at.monitor), from);
+                    self.st.home_at_clock = clock;
                 }
             }
             Act::Close => self.close(true),

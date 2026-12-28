@@ -2,6 +2,7 @@
 @plural = one
 @decimal = .
 @long_date = {month} {day}일 {weekday}
+@full_date = {year}년 {month} {day}일 {weekday}
 @month_year = {year}년 {month}
 @months = 1월|2월|3월|4월|5월|6월|7월|8월|9월|10월|11월|12월
 @months_nominative = 1월|2월|3월|4월|5월|6월|7월|8월|9월|10월|11월|12월
@@ -282,7 +283,7 @@ Large = 크게
 Larger = 더 크게
 Clock = 시계
 Date and time like Windows = Windows처럼 날짜와 시간 표시
-The full date under the time = 시간 아래에 전체 날짜 표시
+Day and month as numbers. A click shows the full date and the seconds = 월과 일을 숫자로 표시. 클릭하면 전체 날짜와 초를 표시
 Week starts on Monday = 월요일부터 한 주 시작
 Start with Windows = Windows 시작 시 실행
 Replace the taskbar = 작업 표시줄 대체

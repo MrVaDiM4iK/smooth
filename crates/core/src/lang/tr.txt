@@ -3,6 +3,7 @@
 @decimal = ,
 @percent = %{}
 @long_date = {day} {month} {weekday}
+@full_date = {day} {month} {year} {weekday}
 @months = Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık
 @months_nominative = Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık
 @days = Pazartesi|Salı|Çarşamba|Perşembe|Cuma|Cumartesi|Pazar
@@ -283,7 +284,7 @@ Large = Büyük
 Larger = Daha büyük
 Clock = Saat
 Date and time like Windows = Windows gibi tarih ve saat
-The full date under the time = Saatin altında tam tarih
+Day and month as numbers. A click shows the full date and the seconds = Gün ve ay rakamla. Tıklayınca tam tarih ve saniyeler görünür
 Week starts on Monday = Hafta pazartesi başlasın
 Start with Windows = Windows ile başlat
 Replace the taskbar = Görev çubuğunun yerini al

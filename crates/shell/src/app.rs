@@ -538,15 +538,16 @@ impl App {
         } else if !cells {
             self.cancel(Tick::Cells);
         }
-        // The second hand: a running timer, or a song that is being looked at.
+        // The second hand: a running timer, a song that is being looked at, or a clock with seconds.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
-            self.after(Tick::Second, 1000);
+        } else if home && (playing || self.st.cfg.general.windows_clock) {
+            // Just after the clock has moved on.
+            self.after(Tick::Second, util::to_next_second());
         }
         // When does what the pill shows run out?
         let now = Instant::now();
@@ -585,7 +586,11 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                let home = self.panel() == Some(&What::Home);
+                if home && self.st.cfg.general.windows_clock {
+                    self.st.now = util::local_now();
+                }
+                self.dirty |= topic::TIMER | if home { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -1720,7 +1725,7 @@ impl App {
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&self.st, &what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1735,6 +1740,9 @@ impl App {
             }
         }
         let fresh = self.panel() != Some(&what);
+        if fresh {
+            self.st.home_at_clock = false;
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
@@ -1769,6 +1777,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.st.home_at_clock = false;
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;

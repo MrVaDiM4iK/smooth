@@ -72,10 +72,20 @@ fn playstation(hid: &[Coll], out: &mut Vec<Cell>) {
         }
         let Some(dev) = Dev::open(&c.path, false).or_else(|| Dev::feature_only(&c.path)) else { continue };
         let mut buf = vec![0u8; c.input.max(64) as usize];
-        if !dev.get_input(&mut buf) {
-            continue;
-        }
-        let parsed = if ds4 { cells::ds4(&buf) } else { cells::dualsense(&buf) };
+        // Over Bluetooth the short report has the same number as the one of the cable, and nothing about the battery.
+        let short = c.input > 64;
+        let parse = |b: &[u8]| {
+            if short && b[0] == 0x01 {
+                None
+            } else if ds4 {
+                cells::ds4(b)
+            } else {
+                cells::dualsense(b)
+            }
+        };
+        // On its cable it does not answer when asked, but sends a report every few milliseconds.
+        let asked = if dev.get_input(&mut buf) { parse(&buf) } else { None };
+        let parsed = asked.or_else(|| dev.read(&mut buf, 200).and_then(|_| parse(&buf)));
         let Some((percent, charging)) = parsed else { continue };
         let name = if ds4 {
             "DualShock 4"

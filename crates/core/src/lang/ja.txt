@@ -2,6 +2,7 @@
 @plural = one
 @decimal = .
 @long_date = {month}{day}日 {weekday}
+@full_date = {year}年{month}{day}日 {weekday}
 @month_year = {year}年{month}
 @months = 1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月
 @months_nominative = 1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月
@@ -283,7 +284,7 @@ Large = 大
 Larger = 特大
 Clock = 時計
 Date and time like Windows = Windows と同じ日付と時刻
-The full date under the time = 時刻の下に日付を表示
+Day and month as numbers. A click shows the full date and the seconds = 月日を数字で表示。クリックすると年月日と秒を表示
 Week starts on Monday = 週の始まりを月曜日にする
 Start with Windows = Windowsと同時に起動
 Replace the taskbar = タスク バーを置き換える

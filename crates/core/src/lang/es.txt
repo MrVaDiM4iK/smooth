@@ -2,6 +2,7 @@
 @plural = one-other
 @decimal = ,
 @long_date = {weekday}, {day} de {month}
+@full_date = {weekday}, {day} de {month} de {year}
 @month_year = {month} de {year}
 @months = enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre
 @months_nominative = Enero|Febrero|Marzo|Abril|Mayo|Junio|Julio|Agosto|Septiembre|Octubre|Noviembre|Diciembre
@@ -283,7 +284,7 @@ Large = Grande
 Larger = Más grande
 Clock = Reloj
 Date and time like Windows = Fecha y hora como en Windows
-The full date under the time = La fecha completa debajo de la hora
+Day and month as numbers. A click shows the full date and the seconds = Día y mes en números. Un clic muestra la fecha completa y los segundos
 Week starts on Monday = La semana empieza el lunes
 Start with Windows = Iniciar con Windows
 Replace the taskbar = Sustituir la barra de tareas

@@ -102,6 +102,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         "home" => What::Home,
+        "home-clock" => {
+            st.cfg.general.windows_clock = true;
+            What::Home
+        }
         "spotify" | "spotify-saved" | "spotify-warning" => {
             st.track.as_mut()?.app = "Spotify.exe".into();
             st.like = match name {

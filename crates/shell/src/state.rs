@@ -433,6 +433,8 @@ pub struct State {
     pub timer: Option<Timer>,
 
     // The interface itself.
+    /// Home was opened with the clock, so it grows there and not out of the pill.
+    pub home_at_clock: bool,
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
@@ -523,6 +525,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            home_at_clock: false,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,

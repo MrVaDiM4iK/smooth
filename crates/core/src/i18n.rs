@@ -123,6 +123,8 @@ struct Head {
     percent: &'static str,
     /// How a date is written, with `{weekday}`, `{day}` and `{month}`.
     long_date: &'static str,
+    /// The same with `{year}` as well. Without it the year goes last.
+    full_date: &'static str,
     /// The same with `{month}` and `{year}`.
     month_year: &'static str,
     months: Vec<&'static str>,
@@ -157,6 +159,7 @@ impl Head {
             decimal_comma: false,
             percent: "{}%",
             long_date: "{weekday}, {month} {day}",
+            full_date: "",
             month_year: "{month} {year}",
             months: vec![],
             months_nominative: vec![],
@@ -182,6 +185,7 @@ impl Head {
                 "decimal" => c.decimal_comma = value == ",",
                 "percent" => c.percent = value,
                 "long_date" => c.long_date = value,
+                "full_date" => c.full_date = value,
                 "month_year" => c.month_year = value,
                 "months" => c.months = list(value),
                 "months_nominative" => c.months_nominative = list(value),
@@ -343,8 +347,18 @@ pub fn capital(s: &str) -> String {
 }
 /// `Thursday, December 24` / `czwartek, 24 grudnia`.
 pub fn long_date(d: crate::date::Date) -> String {
+    write_date(current().head().long_date, d)
+}
+/// `Thursday, December 24, 2026` / `czwartek, 24 grudnia 2026`.
+pub fn full_date(d: crate::date::Date) -> String {
+    match current().head() {
+        h if h.full_date.is_empty() => format!("{} {}", write_date(h.long_date, d), d.y),
+        h => write_date(h.full_date, d),
+    }
+}
+fn write_date(how: &str, d: crate::date::Date) -> String {
     let month = name(|c| &c.months, (d.m.max(1) as usize - 1) % 12);
-    current().head().long_date.replace("{weekday}", weekday(d.weekday())).replace("{day}", &d.d.to_string()).replace("{month}", month)
+    how.replace("{weekday}", weekday(d.weekday())).replace("{day}", &d.d.to_string()).replace("{month}", month).replace("{year}", &d.y.to_string())
 }
 
 pub fn span(secs: i64) -> String {
@@ -376,6 +390,7 @@ mod tests {
         set_language("en");
         assert_eq!((f(1), f(2)), ("1 window".into(), "2 windows".into()));
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24");
+        assert_eq!(full_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24, 2026");
         assert_eq!(tr("Settings"), "Settings");
         assert_eq!((weekday_short(0), weekday_short(7), month(12)), ("Mon", "Mon", "December"));
         assert_eq!(language_code(), "en");
@@ -401,6 +416,7 @@ mod tests {
         assert_eq!((month(1), month(12)), ("Январь", "Декабрь"));
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "четверг, 24 декабря");
         assert_eq!(long_date(crate::date::Date::new(2026, 1, 1)), "четверг, 1 января");
+        assert_eq!(full_date(crate::date::Date::new(2026, 1, 1)), "четверг, 1 января 2026");
         assert_eq!(
             [f(0), f(1), f(2), f(5), f(11), f(12), f(14), f(21), f(22), f(101), f(111)],
             ["0 окон", "1 окно", "2 окна", "5 окон", "11 окон", "12 окон", "14 окон", "21 окно", "22 окна", "101 окно", "111 окон"].map(String::from)
@@ -478,6 +494,7 @@ mod tests {
             }
             assert_eq!(c.percent.matches("{}").count(), 1, "{}: percent", l.code);
             assert!(["{weekday}", "{day}", "{month}"].iter().all(|p| c.long_date.contains(p)), "{}: long_date", l.code);
+            assert!(c.full_date.is_empty() || ["{weekday}", "{day}", "{month}", "{year}"].iter().all(|p| c.full_date.contains(p)), "{}: full_date", l.code);
             assert!(["{month}", "{year}"].iter().all(|p| c.month_year.contains(p)), "{}: month_year", l.code);
             let w = &c.words;
             assert!(w.days.len() == 7 && w.days.iter().chain([&w.today, &w.tomorrow, &w.hours, &w.minutes, &w.seconds, &w.timer]).all(|p| !p.is_empty()), "{}: @add_", l.code);
