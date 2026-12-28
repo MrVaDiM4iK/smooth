@@ -10,6 +10,15 @@
 - Пузырь с музыкой (и всё остальное в нём) той же высоты, что и соседние островки: 40 вместо 46.
 - Расстояние от края экрана: *Настройки → Панель*. Из [#966](https://github.com/fursonek/smooth/pull/966), полоса под панель исправлена для малых значений.
 - Сила тени: *Настройки → Оформление*. Из [#1059](https://github.com/fursonek/smooth/pull/1059).
+- Дата и время как в Windows: *Настройки → Общие*. Время сверху, под ним дата в формате региона Windows.
+- Батарейки мышек, геймпадов и наушников на панели. Из [#690](https://github.com/fursonek/smooth/pull/690), добавлены мышки на приёмнике Compx (VID 3554): Attack Shark R11 Ultra, Kysona и похожие.
+- Раскладка рядом с часами: [#1260](https://github.com/fursonek/smooth/pull/1260).
+- Кнопки плеера в пузыре с музыкой: [#1230](https://github.com/fursonek/smooth/pull/1230).
+- Островок видеокарты: [#1167](https://github.com/fursonek/smooth/pull/1167).
+- Счётчики уведомлений на приложениях: [#1116](https://github.com/fursonek/smooth/pull/1116).
+- Файлы можно бросать на приложения панели: [#1178](https://github.com/fursonek/smooth/pull/1178).
+- Discord, микрофон и звук с панели: [#802](https://github.com/fursonek/smooth/pull/802).
+- Spotify, трек в любимые: [#803](https://github.com/fursonek/smooth/pull/803).
 - Обновления программа ищет в этом форке, а не в оригинале. Иначе официальная версия затёрла бы правки.
 
 ## Как обновиться с официального GitHub
