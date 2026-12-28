@@ -186,6 +186,14 @@ fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth
 pub fn percent(v: f32) -> String {
     smooth_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
 }
+/// The colour of a battery that is running low; `None` while there is enough in it.
+pub fn cell_color(c: &Palette, percent: u8) -> Option<Color> {
+    match percent {
+        0..20 => Some(c.bad),
+        20..=30 => Some(c.warn),
+        _ => None,
+    }
+}
 pub fn load_color(c: &Palette, v: f32) -> Color {
     if v > 0.92 {
         c.bad
@@ -593,12 +601,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         f.gap(3.0);
                     }
                     let v = cell.percent as f32 / 100.0;
-                    f.add(22.0, |ui, r| {
-                        ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, v, if cell.percent <= 20 && !cell.charging { c.bad } else { c.good }, c.track);
-                        if cell.charging {
-                            ui.p.icon(g::BOLT, r, 10.0, c.good);
-                        }
-                    });
+                    f.add(22.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, v, cell_color(&c, cell.percent).unwrap_or(c.good), c.track));
                 }
             }
         }
@@ -1118,6 +1121,8 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+        let c = &st.pal;
+        assert_eq!([0, 19, 20, 30, 31, 100].map(|p| cell_color(c, p)), [Some(c.bad), Some(c.bad), Some(c.warn), Some(c.warn), None, None]);
     }
 
     #[test]

@@ -15,3 +15,6 @@
 - The battery of a DualSense or DualShock 4 on its cable.
 - Pointing at the batteries names the devices, and pointing at the clock shows the full date.
 - An island that is switched off and on again comes back in its place, and "Show desktop" stays in the corner.
+- A close button on every window in Alt+Tab.
+- The glass no longer stays grey after a panel has closed, and the music bars keep moving on the other screen during a game.
+- The ring of a battery is green, yellow from 30% down and red below 20%.

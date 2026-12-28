@@ -454,7 +454,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let mut r = a.cut_top(48.0).inset(4.0, 2.0);
                 ui.p.icon(super::widgets::kind_glyph(cell.kind), r.cut_left(22.0), 16.0, c.text);
                 r.cut_left(10.0);
-                ui.right(&super::widgets::cell_text(cell), r.cut_right(56.0), 12.5, 600, if cell.percent <= 20 && !cell.charging { c.bad } else { c.dim });
+                ui.right(&super::widgets::cell_text(cell), r.cut_right(56.0), 12.5, 600, super::bar::cell_color(&c, cell.percent).unwrap_or(c.dim));
                 ui.text(&cell.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
                 ui.text(if cell.charging { tr("Charging") } else { super::widgets::kind_name(cell.kind) }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
             }

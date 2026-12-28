@@ -630,7 +630,7 @@ pub fn body(ui: &mut Ui, w: &What) {
             let mut q = r.inset(12.0, 0.0);
             ui.p.icon(kind_glyph(cell.kind), q.cut_left(22.0), 16.0, c.text);
             q.cut_left(10.0);
-            ui.right(&cell_text(cell), q.cut_right(56.0), 13.0, 600, if cell.percent <= 20 && !cell.charging { c.bad } else { c.text });
+            ui.right(&cell_text(cell), q.cut_right(56.0), 13.0, 600, super::bar::cell_color(&c, cell.percent).unwrap_or(c.text));
             ui.text(&cell.name, rect(q.x, q.y + 8.0, q.w, 18.0), 13.0, 600, c.text);
             ui.text(if cell.charging { tr("Charging") } else { kind_name(cell.kind) }, rect(q.x, q.y + 26.0, q.w, 16.0), 11.5, 400, c.dim);
         }
