@@ -18,3 +18,13 @@
 - A close button on every window in Alt+Tab.
 - The glass no longer stays grey after a panel has closed, and the music bars keep moving on the other screen during a game.
 - The ring of a battery is green, yellow from 30% down and red below 20%.
+- Alt+Tab lists windows by when they were last used.
+- The keyboard goes back to your window when a menu of the bar closes.
+- Tray icons that got lost come back, two icons of one program no longer replace each other, and icons without a tooltip show the name of the program.
+- The Windows taskbar no longer flashes up, for example after a game.
+- The islands are where they belong after the screen was off.
+- Notifications are read without making Windows write to the disk all the time.
+- The keyboard shortcuts are tried again when Windows refuses them at first.
+- A busy or damaged file no longer costs the to-dos, events or clipboard history.
+- Apps that were just installed get their icon.
+- The clock has no empty space at its right, and its divider is sharp at every scale.

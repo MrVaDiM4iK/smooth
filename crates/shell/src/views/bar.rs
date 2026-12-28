@@ -59,6 +59,11 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         let w = self.sh.measure(s, size, weight, None).0.max(self.sh.measure(like, size, weight, None).0).ceil() + 1.0;
         self.add(w, |ui, r| ui.text(s, r, size, weight, col));
     }
+    /// Text in just the space it takes, for where a hair too much would be seen.
+    fn tight(&mut self, s: &str, size: f32, weight: u16, col: Color) {
+        let w = self.sh.measure(s, size, weight, None).0;
+        self.add(w, |ui, r| ui.text(s, rect(r.x, r.y, r.w + 2.0, r.h), size, weight, col));
+    }
     fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
     }
@@ -473,11 +478,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 if st.cfg.general.windows_clock {
-                    f.text(&smooth_platform::util::day_month(day.y, day.m, day.d), 13.5, 600, c.text);
-                    f.gap(7.0);
-                    f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 14.0), 0.5, c.dim.alpha(0.55)));
-                    f.gap(8.0);
-                    return f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+                    f.tight(&smooth_platform::util::day_month(day.y, day.m, day.d), 13.5, 600, c.text);
+                    f.add(17.0, |ui, r| ui.p.divider(r, 12.0, c.dim.alpha(0.4)));
+                    // The digits are all of one width, so this only changes when an hour gets a second digit.
+                    return f.tight(&st.clock(minutes(st.now)), 13.5, 600, c.text);
                 }
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);

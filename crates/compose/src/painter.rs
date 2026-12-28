@@ -230,6 +230,13 @@ impl<'a> Painter<'a> {
     pub fn sees(&self, a: Rect) -> bool {
         a.x < self.seen.right() && a.right() > self.seen.x && a.y < self.seen.bottom() && a.bottom() > self.seen.y
     }
+    /// An upright line around the middle of `a`, on whole pixels, so that it is as sharp at 125% as at 100%.
+    pub fn divider(&self, a: Rect, h: f32, col: Color) {
+        let px = |v: f32, base: f32| ((v * self.scale + base).round() - base) / self.scale;
+        let w = self.scale.floor().max(1.0) / self.scale;
+        let (x, top, bottom) = (px(a.cx() - w / 2.0, self.base.M31), px(a.cy() - h / 2.0, self.base.M32), px(a.cy() + h / 2.0, self.base.M32));
+        self.fill(rect(x, top, w, bottom - top), 0.0, col);
+    }
     fn brush(&self, col: Color) -> Option<ID2D1SolidColorBrush> {
         unsafe { self.dc.CreateSolidColorBrush(&c(col), None).ok() }
     }

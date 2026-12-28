@@ -97,6 +97,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "bar" => return Some(vec![]),
         "bar-clock" => {
+            // An hour of one digit, as nothing may be left empty beside it.
+            st.day = Date::new(2026, 12, 28);
+            st.now = st.day.at(4 * 60 + 44);
             st.cfg.general.windows_clock = true;
             st.cfg.bar.order = vec![Island::Cpu, Island::Gpu, Island::Pill, Island::Apps, Island::Batteries, Island::Status];
             return Some(vec![]);
