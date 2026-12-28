@@ -177,6 +177,7 @@ pub enum Act {
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
+    Like(os::spotify::Song),
     Timer(i64),
     Focus,
     TimerPause,
@@ -374,6 +375,7 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    pub like: os::spotify::Status,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
@@ -472,6 +474,7 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            like: Default::default(),
             players: vec![],
             cover: None,
             levels: Default::default(),

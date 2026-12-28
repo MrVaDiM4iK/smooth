@@ -97,6 +97,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "spotify" | "spotify-saved" | "spotify-warning" => {
+            st.track.as_mut()?.app = "Spotify.exe".into();
+            st.like = match name {
+                "spotify-saved" => os::spotify::Status::Saved,
+                "spotify-warning" => os::spotify::Status::Unconfirmed,
+                _ => os::spotify::Status::Ready,
+            };
+            What::Home
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
@@ -156,8 +165,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "switcher" => What::Switcher,
         "windows" => What::Windows("Notes".into()),
-        "media-preview" | "media-paused" => {
-            let id = "MSEdge";
+        "media-preview" | "media-paused" | "spotify-preview" => {
+            let id = if name == "spotify-preview" { "Spotify.exe" } else { "MSEdge" };
+            st.track.as_mut()?.app = id.into();
             st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
             st.owner.insert(401, id.into());
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });

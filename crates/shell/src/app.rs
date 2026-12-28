@@ -123,6 +123,7 @@ struct Passing {
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
+    pub spotify: Sender<(os::spotify::Song, Option<Instant>)>,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
@@ -266,6 +267,7 @@ impl App {
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
+            spotify: jobs::spotify(&link),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
@@ -925,7 +927,17 @@ impl App {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
             }
+            Msg::Spotify(song, status, clicked) => {
+                use os::spotify::Status;
+                // A lookup can finish after the user clicks, switches players or skips.
+                let stale = st.like == Status::Saving || status == Status::Unknown || (st.like == Status::Saved && matches!(status, Status::Playlist(..)));
+                if st.track.as_ref().and_then(os::spotify::Song::from_track).as_ref() == Some(&song) && (clicked || !stale) {
+                    st.like = status;
+                    self.dirty |= topic::MEDIA;
+                }
+            }
             Msg::Track(t) => {
+                let changed = st.track.as_ref().map(|p| (&p.app, &p.title, &p.artist)) != t.as_ref().map(|p| (&p.app, &p.title, &p.artist));
                 let new = t.as_ref().and_then(|t| t.cover.clone());
                 match new {
                     Some(p) => {
@@ -937,6 +949,12 @@ impl App {
                     None => st.cover = None,
                 }
                 st.track = t;
+                if changed {
+                    st.like = Default::default();
+                    if self.panel() == Some(&What::Home) {
+                        self.check_spotify();
+                    }
+                }
                 self.dirty |= topic::MEDIA;
             }
             Msg::Levels(v) => {
@@ -1700,6 +1718,18 @@ impl App {
         self.soft = true;
         self.dirty |= topic::VIEW;
     }
+    fn check_spotify(&mut self) {
+        use os::spotify::{Song, Status};
+        if !self.st.cfg.home.media || self.run.hands_off || self.st.like == Status::Saving {
+            return;
+        }
+        if let Some(song) = self.st.track.as_ref().and_then(Song::from_track) {
+            if self.st.like != Status::Saved {
+                self.st.like = Status::Unknown;
+            }
+            let _ = self.to.spotify.send((song, None));
+        }
+    }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
@@ -1717,6 +1747,7 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
+                self.check_spotify();
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }

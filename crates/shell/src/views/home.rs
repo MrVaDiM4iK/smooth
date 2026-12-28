@@ -7,6 +7,7 @@ use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
+use smooth_platform::spotify::{Song, Status};
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
@@ -166,11 +167,24 @@ fn media(ui: &mut Ui, r: Rect) {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
     }
-    let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
+    let mut subtitle = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
+    let mut ink = c.dim;
+    if let Some(song) = Song::from_track(t) {
+        let b = top.cut_right(34.0);
+        like_button(ui, rect(b.x, b.y, 30.0, 30.0), song, true);
+        match st.like {
+            Status::Saving => subtitle = tr("Saving to Liked Songs…"),
+            Status::Unavailable | Status::Unconfirmed => {
+                subtitle = like_label(st.like);
+                ink = c.warn;
+            }
+            _ => {}
+        }
+    }
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
-    ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    ui.text(subtitle, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, ink);
     if let Some(act) = open {
-        let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
+        let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(subtitle, 12.5, 400));
         let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);
         let s = ui.spot(hit, tr("Open"), 8.0, act);
         s.detail = t.title.clone();
@@ -196,6 +210,36 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+fn like_label(state: Status) -> &'static str {
+    match state {
+        Status::Saved => tr("In Liked Songs"),
+        Status::Saving => tr("Saving to Liked Songs…"),
+        Status::Playlist(..) => tr("Open Spotify to check Liked Songs"),
+        Status::Unavailable => tr("Open Spotify and try again"),
+        Status::Unconfirmed => tr("Check Liked Songs in Spotify"),
+        _ => tr("Add to Liked Songs"),
+    }
+}
+
+pub(super) fn like_button(ui: &mut Ui, r: Rect, song: Song, tip: bool) {
+    let status = ui.st.like;
+    let (icon, ink) = match status {
+        Status::Saved => (g::HEART_FILLED, ui.c.accent),
+        Status::Saving | Status::Playlist(..) => (g::HEART, ui.c.accent),
+        Status::Unavailable | Status::Unconfirmed => (g::HEART, ui.c.warn),
+        _ => (g::HEART, ui.c.text),
+    };
+    ui.p.icon(icon, r, 17.0, ink);
+    // The release handler compares labels. A song change during a press
+    // must not save the next track.
+    let label = format!("{} · {} · {}", like_label(status), song.title, song.artist);
+    let act = if matches!(status, Status::Saved | Status::Saving) { Act::None } else { Act::Like(song) };
+    let spot = ui.spot(r, &label, 15.0, act);
+    if tip {
+        spot.tip = Some(like_label(status).into());
+    }
 }
 
 pub(super) fn transport_keys(
