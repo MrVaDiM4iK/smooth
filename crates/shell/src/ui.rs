@@ -137,9 +137,9 @@ pub struct Sprite {
 }
 #[derive(Clone)]
 pub enum Drawn {
-    Icon(Rc<Bitmap>, f32),
+    Icon(Rc<Bitmap>, usize),
     /// Name to take a letter from while there is no icon.
-    Letter(String),
+    Letter(String, usize),
     Dot(Color),
     /// The mark of Start.
     Mark,
@@ -148,7 +148,7 @@ impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
-            (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
+            (Drawn::Letter(a, x), Drawn::Letter(b, y)) => a == b && x == y,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
             _ => false,
@@ -402,10 +402,33 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// Keep the badge inside the sprite so it follows the icon during drag and magnification.
+pub fn app_badge(p: &Painter, c: &Palette, r: Rect, count: usize) {
+    if count == 0 {
+        return;
+    }
+    let dot = r.w < 22.0;
+    let h = if dot { 8.0 } else { 14.0 };
+    let w = if !dot && count > 9 { 17.0 } else { h };
+    let b = rect(r.right() - w, r.y, w, h);
+    p.fill(b, h / 2.0, c.solid);
+    p.fill(b.inset(1.0, 1.0), h / 2.0 - 1.0, c.bad);
+    if !dot {
+        let label = if count > 9 { "9+".into() } else { count.to_string() };
+        p.text(&label, b, Ui::style(9.0, 700, c.solid, Align::Center));
+    }
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
-        Drawn::Icon(b, o) => p.image_fit(b, r, *o),
-        Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::Icon(b, count) => {
+            p.image_fit(b, r, 1.0);
+            app_badge(p, c, r, *count);
+        }
+        Drawn::Letter(n, count) => {
+            letter(p, c, n, r);
+            app_badge(p, c, r, *count);
+        }
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         // Four drops around a point.
         Drawn::Mark => {

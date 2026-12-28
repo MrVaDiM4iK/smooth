@@ -194,13 +194,20 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);
+            let badges = st.app_badges();
             let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
             for (n, t) in rest.iter().enumerate() {
                 let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
                 let name = st.app_name(&t.id);
                 let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
                 s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
+                let count = badges.get(&t.id).copied().unwrap_or_default();
+                if count > 0 {
+                    s.detail = format!("{}: {count}", tr("Notifications"));
+                }
+                let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
+                ui.picture(&IconRef::App(t.id.clone()), icon);
+                app_badge(ui.p, &c, icon, count);
                 ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
                 if !t.windows.is_empty() {
                     let col = if st.alert(t) { c.warn } else { c.accent };

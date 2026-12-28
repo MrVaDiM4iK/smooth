@@ -674,6 +674,18 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
+    /// Count current Windows notifications once per sender, independent of window count.
+    pub fn app_badges(&self) -> HashMap<String, usize> {
+        let mut counts = HashMap::new();
+        if !self.notes_denied {
+            for note in &self.notes {
+                if !note.aumid.is_empty() && !self.cfg.alerts.muted.contains(&note.aumid) {
+                    *counts.entry(self.sender(note)).or_default() += 1;
+                }
+            }
+        }
+        counts
+    }
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
@@ -682,6 +694,24 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn badges_follow_current_notifications_and_sender_aliases() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.apps.push(os::apps::App { id: "Chat".into(), name: "Chat".into(), ..Default::default() });
+        let note = |id, sender: &str| os::notify::Note { id, app: String::new(), aumid: sender.into(), title: String::new(), body: String::new(), at: 0, face: None, link: None };
+        st.notes = vec![note(1, "Chat"), note(2, "Chat.Work"), note(3, "Mail"), note(4, "")];
+        assert_eq!(st.app_badges(), HashMap::from([("Chat".into(), 2), ("Mail".into(), 1)]));
+        st.notes.remove(0);
+        st.cfg.alerts.muted.push("Mail".into());
+        assert_eq!(st.app_badges(), HashMap::from([("Chat".into(), 1)]));
+        st.notes_denied = true;
+        assert!(st.app_badges().is_empty());
+        st.notes_denied = false;
+        st.notes.clear();
+        assert!(st.app_badges().is_empty());
+    }
+
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
