@@ -12,7 +12,7 @@ pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar: from the edge to just above the pill.
 pub fn strip(margin: f32) -> f32 {
-    bar::PILL_H + margin * 2.0 - 4.0
+    margin + bar::PILL_H + 4.0
 }
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
