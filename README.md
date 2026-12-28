@@ -22,6 +22,10 @@ screen, at the bottom or at the top, and always in the middle, whatever is on it
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
 
+Drag files, text or a picture from any program onto an app on the bar and let go. Its window comes forward and gets a copy, as if
+you had dropped them there; an app that is not running starts with your files. Or hold them over the icon for a moment: the window
+comes to you, and if there are several, you choose one by its picture.
+
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.
@@ -83,6 +87,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
+| drag something onto an app | give it to the app; hold it there to bring the window forward first |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 

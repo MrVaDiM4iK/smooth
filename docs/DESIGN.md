@@ -201,6 +201,29 @@ Windows keeps it on its screen otherwise. Everything is posted, never sent, so a
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
 
+## Dropping on an app
+
+Windows asks the bar what it would do with something that is dragged over it, and wants to know at once. Only the interface can tell, a moment
+later. So `shell/drop.rs` gives the answer to the step before, and passes on where the pointer is. `App::over` says what is there,
+`tasks::taker` who would get it, and a rest of 450 ms brings the window forward or opens the pictures of several. That is looked at again whenever the bar
+has changed, not only when the pointer moves, and meanwhile the apps stay where they are.
+
+What is let go over a button is for its window, and a program takes such things only from the loop Windows has for dragging. So that loop runs a
+second time (`shell/hand.rs`), on a thread of its own. It learns where the pointer is from the messages of the mouse, and gets none, because the
+button is up. Ours tell it that the pointer is in the middle of what can be seen of the window, until the program says yes; the real one stays where it
+is. If it says no, up to three other places are asked. With the window in front all this takes some 30 ms.
+
+Meanwhile the window may close, move or hang. Before every step we look whether it is still what is at that place, and Windows tells which window it
+has really entered: what is behind it gets nothing. While such a loop runs nobody else can drag anything, so a program that is silent for 1.5 s is given
+up. Once it has the drop it may take its time, as it may have a question. The other way round, if a person already drags the next thing when the window is
+ready, the first waits until that is over, for up to 30 s.
+
+The data is copied before the first drag ends, because some programs forget it as soon as the button is up, or delete it. There is room for 256 MB and
+time for 3 s, and of files that are only promised all are copied or none. What is handed on is a copy, or a link where nothing else is allowed. It is never moved: the
+program it came from has long been told what became of it. Nor does a window get back what comes from it, which would only double it.
+
+An app that is not running is started with the files: one from the Store the way "Open with" does it, any other by its command line.
+
 ## Notification-area icons
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and

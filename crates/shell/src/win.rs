@@ -1,5 +1,6 @@
 //! Windows and their messages. A window procedure only writes down what happened; the program
 //! reads it later, so nothing is ever called back in the middle of something else.
+use crate::drop::{Freight, Load};
 use smooth_platform::util::{hwnd, id};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -62,9 +63,9 @@ pub enum Ev {
     Ending,
     /// Another instance was started with this request.
     Call(Call),
-    /// Files or text dragged over a window; `None` when it leaves.
-    Drag(isize, Option<(i32, i32)>),
-    Drop(isize, Vec<String>, Option<String>),
+    /// Something is dragged over a window; `None` when it leaves.
+    Drag(isize, Option<(i32, i32)>, Freight),
+    Drop(isize, (i32, i32), Load),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
 }
@@ -90,10 +91,14 @@ pub const STRIP: u32 = WM_APP + 2;
 
 pub fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
-        if let (Ev::Move(a, ..), Some(Ev::Move(b, ..))) = (&e, q.back()) {
-            if a == b {
-                q.pop_back();
-            }
+        // Of a movement only the last step matters.
+        let newer = match (&e, q.back()) {
+            (Ev::Move(a, ..), Some(Ev::Move(b, ..))) => a == b,
+            (Ev::Drag(a, Some(_), _), Some(Ev::Drag(b, Some(_), _))) => a == b,
+            _ => false,
+        };
+        if newer {
+            q.pop_back();
         }
         q.push_back(e);
     });
@@ -123,6 +128,15 @@ pub fn text_cursor(on: bool) {
     }
 }
 
+/// Tell when the pointer leaves the window, at once if it has.
+pub fn watch(h: isize) {
+    WATCHED.set(h);
+    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd(h), dwHoverTime: 0 };
+    unsafe {
+        let _ = TrackMouseEvent(&mut t);
+    }
+}
+
 fn call_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
 }
@@ -139,9 +153,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         let [shell, explorer, call] = IDS.get();
         match m {
             WM_MOUSEMOVE => {
-                if WATCHED.replace(me) != me {
-                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
-                    let _ = TrackMouseEvent(&mut t);
+                if WATCHED.get() != me {
+                    watch(me);
                 }
                 let (sx, sy) = screen(x, y);
                 push(Ev::Move(me, sx, sy));

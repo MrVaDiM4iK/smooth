@@ -1,17 +1,19 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
+use crate::drop::{self, Freight, Load, Want};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
-use crate::surface::{Place, Poke};
+use crate::surface::{Place, Poke, STEP};
 use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, Edge, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
+use smooth_core::tasks::Taker;
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -43,6 +45,45 @@ pub enum Grab {
     Window,
 }
 
+/// Something from another program, or out of the stash, on its way over the bar.
+pub struct Visit {
+    /// The input window it is on.
+    win: isize,
+    freight: Freight,
+    /// What it is over, and the box of that, for what opens there. Of an app also whether it has no window, one or more.
+    over: Option<Over>,
+    windows: usize,
+    r: Rect,
+    /// The window it comes from, if that is one on the bar.
+    from: Option<isize>,
+    /// Where it was when something opened for it. What came to lie under it then was not chosen, until it moves.
+    met: Option<(i32, i32)>,
+}
+/// Places that mean something to what is dragged over them.
+#[derive(Clone, Debug, PartialEq)]
+enum Over {
+    Pill,
+    App(String),
+    /// The apps there is no room for.
+    More,
+    /// One of several windows, by its picture.
+    Window(isize),
+    /// Between them, where letting go would only be a mistake.
+    Beside,
+}
+impl Over {
+    /// How long to rest on it until something happens: from one app to the next sooner, as the pictures are open already.
+    fn rest(&self, open: bool) -> Option<u64> {
+        match self {
+            // Long enough for a pointer that only passes by.
+            Over::Pill => Some(140),
+            Over::App(_) if open => Some(160),
+            Over::App(_) | Over::More | Over::Window(_) => Some(450),
+            Over::Beside => None,
+        }
+    }
+}
+
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
@@ -62,7 +103,7 @@ impl App {
             Ev::Move(h, x, y) => self.moved(h, x, y),
             Ev::Leave(h) => {
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
-                if matches!(self.grab, Grab::None) && !self.run.hands_off {
+                if matches!(self.grab, Grab::None) && self.visit.is_none() && !self.run.hands_off {
                     if let Some(n) = self.index(h) {
                         self.point(n, None);
                     }
@@ -100,7 +141,19 @@ impl App {
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let pos = (sx, sy);
+        // Windows also says so when the bar has moved under a pointer that has not. After a drop that is nobody's wish.
+        if self.let_go_at == Some(pos) {
+            return;
+        }
+        self.let_go_at = None;
         self.last = pos;
+        // While something is dragged the mouse is not ours, so that is over, even if nobody said so.
+        if !crate::take::OURS.load(Relaxed) {
+            self.visit_ends();
+            if std::mem::take(&mut self.left_open) && self.soft {
+                self.close(false);
+            }
+        }
         if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
             // Re-evaluate hover if a synthetic move already cached the spot under the still cursor.
             self.hover = None;
@@ -224,7 +277,10 @@ impl App {
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
-        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
+        let hit = at
+            .and_then(|(x, y)| if self.visit.is_some() { self.place_for(n, x, y) } else { self.screens[n].hit(&self.st, x, y) })
+            .filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu)
+            .map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
@@ -276,6 +332,10 @@ impl App {
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
+        if self.visit.is_some() {
+            // `dragged` knows better what that is about.
+            return;
+        }
         self.hide_tip();
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
@@ -314,6 +374,9 @@ impl App {
     }
     /// The pointer has rested on something long enough.
     pub fn show_tip(&mut self) {
+        if self.visit.is_some() {
+            return self.visit_tip();
+        }
         let Some((win, slot, Some(place))) = self.hover else { return };
         let Some(n) = self.index(win) else { return };
         if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() {
@@ -1004,7 +1067,13 @@ impl App {
             let there = self.index(w).is_some_and(|n| self.screens[n].spot(slot, p).is_some());
             self.show_focus(there.then_some((w, slot, p)));
         }
-        if let (Some((w, x, y)), Grab::None) = (self.pointer, &self.grab) {
+        if let Some((w, freight)) = self.visit.as_ref().map(|v| (v.win, v.freight)) {
+            // Something has opened, closed or moved under what is dragged.
+            self.dragged(w, Some(self.last), freight);
+            if let (Some((_, slot, place)), Some(n)) = (self.hover, self.index(w)) {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
+            }
+        } else if let (Some((w, x, y)), Grab::None) = (self.pointer, &self.grab) {
             if let Some(n) = self.index(w) {
                 let over = self.hover;
                 let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (w, s, p));
@@ -1236,31 +1305,268 @@ impl App {
 
     // Dragging from other programs.
 
-    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
-        let Some(n) = self.index(h) else { return };
-        match at {
-            Some((sx, sy)) => {
-                self.last = (sx, sy);
-                self.at_the_edge(n);
-                let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
-                    (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
-                    if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
-                        self.open_soft(What::Home, m, r);
-                    }
-                }
-                self.cancel(Tick::Unhover);
+    /// The place at a point, for something that is dragged there. It is less exact than a click: the little room between two
+    /// apps belongs to the closer one, and the button that closes a window to the picture of it.
+    fn place_for(&self, n: usize, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
+        let s = &self.screens[n];
+        let (slot, place) = s.hit(&self.st, x, y)?;
+        let f = s.surface(slot)?;
+        let spots = || f.page.out.spots.iter().enumerate();
+        let place = match place.and_then(|p| f.page.spot(p)).map(|s| &s.act) {
+            None if matches!(f.what, What::Island(Island::Apps)) => {
+                let far = |r: Rect| (r.cx() + f.rect.x - x).abs();
+                spots().min_by(|a, b| far(a.1.r).total_cmp(&far(b.1.r))).filter(|s| far(s.1.r) <= crate::views::bar::SLOT / 2.0).map(|s| Place::Chrome(s.0))
             }
-            None => self.after(Tick::Unhover, 350),
+            Some(Act::CloseWindow(w)) => spots().find(|s| matches!(&s.1.act, Act::Window(x) if x == w)).map(|s| Place::Chrome(s.0)),
+            _ => place,
+        };
+        Some((slot, place))
+    }
+    /// What that place means, and its box.
+    fn over(&self, n: usize, x: f32, y: f32) -> Option<(Over, Rect)> {
+        let s = &self.screens[n];
+        let (slot, place) = self.place_for(n, x, y)?;
+        let f = s.surface(slot)?;
+        let apps = matches!(f.what, What::Island(Island::Apps) | What::Widget(Island::Apps));
+        let (act, r) = place.and_then(|p| s.spot(slot, p)).map_or((&Act::None, f.rect), |(s, r)| (&s.act, r));
+        let over = match act {
+            Act::App(id) if apps => Over::App(id.clone()),
+            Act::Toggle(What::Widget(Island::Apps)) => Over::More,
+            // It is no app, and takes things for the stash like the rest of the bar.
+            Act::Toggle(What::Start) => return None,
+            Act::Window(w) if matches!(f.what, What::Windows(_)) => Over::Window(*w),
+            _ if apps || matches!(f.what, What::Windows(_)) => Over::Beside,
+            _ if slot == Slot::Bar(Island::Pill) => Over::Pill,
+            _ => return None,
+        };
+        Some((over, r))
+    }
+    /// Who gets what is on the pointer, if it is let go over this app.
+    fn taker(&self, id: &str, monitor: isize) -> Taker {
+        let (from, files) = self.visit.as_ref().map_or((None, false), |v| (v.from, v.freight.files));
+        smooth_core::tasks::taker(id, &self.windows_of(id, monitor), from, files)
+    }
+    /// Is it on what has opened for it, or on what that belongs to? On the way from one to the other it is on neither.
+    fn at_home(&self, over: Option<&Over>) -> bool {
+        let Some(open) = self.panel() else { return true };
+        let on = match self.hover {
+            Some((_, Slot::Pop, _)) => true,
+            Some((_, Slot::Bar(i), _)) => crate::overlay::grows_from(&self.st, open) == Some(i),
+            _ => false,
+        };
+        on || match (over, open) {
+            (Some(Over::App(id)), What::Windows(w)) => id == w,
+            (Some(Over::More), What::Widget(Island::Apps)) | (Some(Over::Pill), What::Home) => true,
+            _ => false,
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>, freight: Freight) {
+        let Some(n) = self.index(h) else { return };
+        let Some(at) = at else {
+            // It may be on the bar of another screen by now.
+            if self.visit.as_ref().is_some_and(|v| v.win != h) {
+                return;
+            }
+            self.visit_ends();
+            self.point(n, None);
+            // Windows does not say whether it goes on elsewhere, for instance to a panel above the bar, or is over.
+            self.left_open = self.soft;
+            self.after(Tick::Unhover, 350);
+            return;
+        };
+        self.last = at;
+        self.left_open = false;
+        self.at_the_edge(n);
+        let (x, y) = self.screens[n].desktop_point(at.0, at.1);
+        if self.visit.as_ref().is_none_or(|v| v.win != h) {
+            self.hide_tip();
+            let from = self.st.wins.iter().map(|w| w.hwnd).find(|w| wins::holds_mouse(*w));
+            self.visit = Some(Visit { win: h, freight, from, over: None, windows: 0, r: Rect::default(), met: None });
+        }
+        self.point(n, Some((x, y)));
+        let (over, r) = self.over(n, x, y).unzip();
+        let monitor = self.screens[n].m.id;
+        let want = match &over {
+            Some(Over::App(id)) => match self.taker(id, monitor) {
+                Taker::Window(_) => Want::Give,
+                Taker::Start => Want::Start,
+                Taker::Nobody => Want::Nothing,
+            },
+            Some(Over::Window(w)) if self.visit.as_ref().is_some_and(|v| v.from == Some(*w)) => Want::Nothing,
+            Some(Over::Window(_)) => Want::Give,
+            Some(Over::More | Over::Beside) => Want::Nothing,
+            Some(Over::Pill) | None => Want::Keep,
+        };
+        drop::want(want, at);
+        let still = matches!(over, Some(Over::App(_) | Over::More | Over::Window(_) | Over::Beside)).then_some(monitor);
+        if std::mem::replace(&mut self.shown.still, still) != still {
+            self.dirty |= topic::VIEW;
+        }
+        // What has opened stays for as long as it is needed.
+        if self.at_home(over.as_ref()) {
+            self.cancel(Tick::Unhover);
+        } else {
+            self.after(Tick::Unhover, 350);
+        }
+        let open = matches!(self.panel(), Some(What::Windows(_)));
+        let windows = if let Some(Over::App(id)) = &over { self.windows_of(id, monitor).len().min(2) } else { 0 };
+        let Some(v) = self.visit.as_mut() else { return };
+        v.r = r.unwrap_or_default();
+        if v.met.is_some_and(|m| m != at) {
+            v.met = None;
+            if matches!(v.over, Some(Over::Window(_))) {
+                // Now it points at it.
+                v.over = None;
+            }
+        }
+        let chosen = v.met.is_none() || !matches!(over, Some(Over::Window(_)));
+        if v.over == over && v.windows == windows {
+            return;
+        }
+        (v.over, v.windows) = (over.clone(), windows);
+        self.hide_tip();
+        self.cancel(Tick::Rest);
+        if let Some(ms) = over.as_ref().and_then(|o| o.rest(open)).filter(|_| chosen) {
+            self.after(Tick::Rest, ms);
+        }
+        if matches!(over, Some(Over::App(_))) {
+            self.after(Tick::Tip, 120);
+        }
+    }
+    /// What was open for something dragged is closed. The label of what it is over now had to wait for that.
+    pub fn unhovered(&mut self) {
+        if self.soft {
+            self.close(false);
+            if self.visit.is_some() {
+                self.after(Tick::Tip, 60);
+            }
+        }
+    }
+    /// It was let go or taken elsewhere.
+    fn visit_ends(&mut self) {
+        if self.visit.take().is_some() {
+            self.cancel(Tick::Rest);
+            self.hide_tip();
+        }
+        if self.shown.still.take().is_some() {
+            self.dirty |= topic::VIEW;
+        }
+    }
+    /// What letting go here would do.
+    fn visit_tip(&mut self) {
+        let Some(Visit { freight, over: Some(Over::App(id)), r, .. }) = &self.visit else { return };
+        // The previews say it themselves.
+        let free = matches!(self.panel(), None | Some(What::Widget(Island::Apps)));
+        let Some(n) = self.hover.and_then(|h| self.index(h.0)).filter(|_| free) else { return };
+        let monitor = self.screens[n].m.id;
+        let name = self.st.app_name(id);
+        let text = if self.taker(id, monitor) == Taker::Start { tr("Open with {}").replace("{}", &name) } else { name };
+        // The picture stands on the pointer and is 96 high. Said behind it, nobody could read this.
+        let up = if freight.picture && self.st.cfg.bar.edge == Edge::Bottom { 80.0 } else { 0.0 };
+        self.shown.tip = Some(Panel { what: What::Tip(text), monitor, from: r.offset(0.0, -up) });
+        self.dirty |= topic::VIEW;
+    }
+    /// It has rested on something for long enough: that comes to meet it, to let go there.
+    pub fn rested(&mut self) {
+        let Some((over, r, keep)) = self.visit.as_ref().and_then(|v| Some((v.over.clone()?, v.r, v.freight.keep))) else { return };
+        let Some(n) = self.hover.and_then(|h| self.index(h.0)) else { return };
+        let monitor = self.screens[n].m.id;
+        // What somebody has opened with a click stays, like the settings.
+        let free = self.soft || self.shown.panel.is_none();
+        match over {
+            Over::Pill if free && keep && self.panel() != Some(&What::Home) && self.st.cfg.home.stash => {
+                (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
+                if let Some(r) = self.screens[n].island(Island::Pill) {
+                    self.meet(What::Home, monitor, r);
+                }
+            }
+            Over::App(id) => match self.windows_of(&id, monitor)[..] {
+                [] => {}
+                [w] => {
+                    if self.soft {
+                        self.close(false);
+                    }
+                    self.come(&id, w);
+                }
+                _ if free => {
+                    let what = What::Windows(id);
+                    // Those of an app there is no room for take the place of the panel it is in, under the pointer.
+                    let more = self.shown.panel.as_ref().filter(|p| p.what == What::Widget(Island::Apps)).map(|p| p.from);
+                    let from = more.map_or(r, |m| {
+                        let s = &self.screens[n];
+                        let size = crate::views::size(&self.st, &self.gfx.shared, s.ctx, &what);
+                        crate::layout::under(&self.st, s.ctx, m, size, s.desktop_point(self.last.0, self.last.1).1)
+                    });
+                    self.meet(what, monitor, from)
+                }
+                [w, ..] => self.come(&id, w),
+            },
+            Over::More if free => self.meet(What::Widget(Island::Apps), monitor, r),
+            Over::Window(w) => {
+                self.close(false);
+                if let Some(id) = self.st.owner.get(&w).cloned() {
+                    self.come(&id, w);
+                }
+            }
+            Over::Pill | Over::More | Over::Beside => {}
+        }
+    }
+    /// Open what something dragged can go on to. On the way there the timer has started that closes whatever was open before.
+    fn meet(&mut self, what: What, monitor: isize, r: Rect) {
+        self.cancel(Tick::Unhover);
+        self.hide_tip();
+        if let Some(v) = &mut self.visit {
+            v.met = Some(self.last);
+        }
+        self.open_soft(what, monitor, r);
+    }
+    /// Bring a window forward, unless it is there.
+    fn come(&mut self, id: &str, w: isize) {
+        let there = w == self.st.active && self.st.wins.iter().any(|x| x.hwnd == w && !x.minimized);
+        if !there {
+            self.poke(id, Poke::Hop(STEP));
+            if !self.run.hands_off {
+                wins::activate(w);
+            }
+        }
+    }
+    pub fn dropped(&mut self, h: isize, (sx, sy): (i32, i32), load: Load) {
         use smooth_core::stash::StashKind;
-        if !files.is_empty() {
-            self.keep(StashKind::Files(files));
-        } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
-            self.keep(StashKind::Text(t));
+        let Some(n) = self.index(h) else { return };
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
+        let monitor = self.screens[n].m.id;
+        let over = self.over(n, x, y).map(|o| o.0);
+        let from = self.visit.as_ref().and_then(|v| v.from);
+        let taker = match &over {
+            Some(Over::App(id)) => self.taker(id, monitor),
+            _ => Taker::Nobody,
+        };
+        self.visit_ends();
+        self.last = (sx, sy);
+        // The bar may move now, when the pill has something to say. Whatever comes under the pointer then was not pointed at.
+        self.pointer = None;
+        self.let_go_at = Some(util::cursor());
+        // Nor has Windows told the bar that the pointer is here, so it would not tell it either when it leaves.
+        win::watch(h);
+        match over {
+            Some(Over::App(id)) => match taker {
+                Taker::Window(w) => self.hand(id, w, load),
+                Taker::Start => self.start_with(id, load.files),
+                Taker::Nobody => {}
+            },
+            Some(Over::Window(w)) if from != Some(w) => {
+                if let Some(id) = self.st.owner.get(&w).cloned() {
+                    self.hand(id, w, load);
+                }
+            }
+            Some(Over::More | Over::Beside | Over::Window(_)) => {}
+            Some(Over::Pill) | None => {
+                if !load.files.is_empty() {
+                    self.keep(StashKind::Files(load.files));
+                } else if let Some(t) = load.text.filter(|t| !t.trim().is_empty()) {
+                    self.keep(StashKind::Text(t));
+                }
+            }
         }
         self.after(Tick::Unhover, 1200);
     }

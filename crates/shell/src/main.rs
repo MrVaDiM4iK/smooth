@@ -4,6 +4,7 @@ mod app;
 mod clips;
 mod drop;
 mod guard;
+mod hand;
 mod icons;
 mod input;
 mod install;

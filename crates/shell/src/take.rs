@@ -1,6 +1,7 @@
 //! Dragging something from the stash into another program. Windows runs such a drag in a loop of its
 //! own until the button is let go. That happens on another thread, so that ours goes on living and
 //! can move the picture: Windows itself draws one only over programs that ask for it.
+use crate::drop::Part;
 use crate::jobs::{Link, Msg};
 use smooth_platform::util::{cursor, thread};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -8,13 +9,10 @@ use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::System::Com::*;
-use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_MBUTTON, MK_RBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 
 /// What is being dragged.
@@ -94,8 +92,9 @@ fn watch(link: &Link) {
 unsafe fn drag(load: &Load) -> Result<bool> {
     unsafe {
         let data = match load {
-            Load::Files(f) => files(f)?,
-            Load::Text(t) => text(t)?,
+            Load::Files(f) => smooth_platform::apps::as_dragged(f)?,
+            // The object the shell has for this says that there are files in it as well.
+            Load::Text(t) => crate::hand::parcel(vec![Part { format: CF_UNICODETEXT.0, index: -1, data: t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect() }]),
         };
         let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
         if GetAsyncKeyState(button.0 as i32) >= 0 {
@@ -106,38 +105,5 @@ unsafe fn drag(load: &Load) -> Result<bool> {
         // Only ever a copy: the picture belongs to the stash, and what was copied stays where it is.
         let r = DoDragDrop(&data, &source, DROPEFFECT_COPY, &mut effect);
         Ok(r == DRAGDROP_S_DROP && effect != DROPEFFECT_NONE)
-    }
-}
-
-/// The same object Explorer would drag, so that every program knows what to do with it.
-unsafe fn files(f: &[String]) -> Result<IDataObject> {
-    unsafe {
-        // The shell takes no path with slashes the other way round.
-        let id = |p: &String| ILCreateFromPathW(&HSTRING::from(p.replace('/', "\\"))) as *const Common::ITEMIDLIST;
-        let ids: Vec<_> = f.iter().map(id).filter(|p| !p.is_null()).collect();
-        if ids.is_empty() {
-            return Err(E_FAIL.into());
-        }
-        let all = SHCreateShellItemArrayFromIDLists(&ids);
-        ids.iter().for_each(|p| ILFree(Some(*p)));
-        all?.BindToHandler(None, &BHID_DataObject)
-    }
-}
-unsafe fn text(t: &str) -> Result<IDataObject> {
-    unsafe {
-        let data: IDataObject = SHCreateDataObject(None, None, None)?;
-        let b: Vec<u16> = t.encode_utf16().chain([0]).collect();
-        let g = GlobalAlloc(GMEM_MOVEABLE, b.len() * 2)?;
-        let p = GlobalLock(g) as *mut u16;
-        if p.is_null() {
-            return Err(E_OUTOFMEMORY.into());
-        }
-        std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
-        let _ = GlobalUnlock(g);
-        let format = FORMATETC { cfFormat: CF_UNICODETEXT.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
-        let medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: g }, ..Default::default() };
-        // The object owns the memory from here on.
-        data.SetData(&format, &medium, true)?;
-        Ok(data)
     }
 }
