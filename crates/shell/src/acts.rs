@@ -314,6 +314,21 @@ impl App {
             }
             Act::CloseWindow(h) => self.close_window(h),
 
+            Act::Like(song) => {
+                use smooth_platform::spotify::{Song, Status};
+                if self.run.hands_off || matches!(self.st.like, Status::Saving | Status::Saved) || self.st.track.as_ref().and_then(Song::from_track).as_ref() != Some(&song) {
+                    return;
+                }
+                if let Status::Playlist(window, pid) = self.st.like {
+                    if wins::pid(util::hwnd(window)) == pid {
+                        self.close(false);
+                        wins::activate(window);
+                        return;
+                    }
+                }
+                self.st.like = if self.to.spotify.send((song, Some(Instant::now()))).is_ok() { Status::Saving } else { Status::Unavailable };
+                self.dirty |= topic::MEDIA;
+            }
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.

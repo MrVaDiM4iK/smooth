@@ -226,6 +226,7 @@ struct Devices {
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
+    pub spotify: Sender<(os::spotify::Song, Option<Instant>)>,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
@@ -458,6 +459,7 @@ impl App {
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
+            spotify: jobs::spotify(&link),
             net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
@@ -1554,7 +1556,15 @@ impl App {
             }
         }
         st.silent = t.as_ref().filter(|t| !t.playing).map(|_| st.silent.unwrap_or_else(Instant::now));
+        let song = |t: Option<&media::Track>| t.map(|t| (t.app.clone(), t.title.clone(), t.artist.clone()));
+        let changed = song(st.track.as_ref()) != song(t.as_ref());
         st.track = t;
+        if changed {
+            st.like = Default::default();
+            if matches!(self.panel(), Some(What::Home | What::Player)) {
+                self.check_spotify();
+            }
+        }
         self.dirty |= topic::MEDIA;
         self.lyrics();
         if self.st.track.is_none() && self.panel() == Some(&What::Player) {
@@ -1569,6 +1579,15 @@ impl App {
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
+            }
+            Msg::Spotify(song, status, clicked) => {
+                use os::spotify::Status;
+                // A lookup can finish after the user clicks, switches players or skips.
+                let stale = st.like == Status::Saving || status == Status::Unknown || (st.like == Status::Saved && matches!(status, Status::Playlist(..)));
+                if st.track.as_ref().and_then(os::spotify::Song::from_track).as_ref() == Some(&song) && (clicked || !stale) {
+                    st.like = status;
+                    self.dirty |= topic::MEDIA;
+                }
             }
             Msg::Track(t) => {
                 if st.between_songs(t.as_ref(), self.shown.panel.is_some() || st.keys.is_some()) {
@@ -2754,6 +2773,19 @@ impl App {
         self.soft = true;
         self.dirty |= topic::VIEW;
     }
+    /// Is the song among those that are liked? Asked only while somebody can see the answer.
+    fn check_spotify(&mut self) {
+        use os::spotify::{Song, Status};
+        if self.run.hands_off || self.st.like == Status::Saving {
+            return;
+        }
+        if let Some(song) = self.st.track.as_ref().and_then(Song::from_track) {
+            if self.st.like != Status::Saved {
+                self.st.like = Status::Unknown;
+            }
+            let _ = self.to.spotify.send((song, None));
+        }
+    }
     /// Say which of the tiles are being looked at. Nobody reads anything for the others.
     fn watch(&mut self, panel: Option<&What>) {
         let main = matches!(panel, Some(What::Quick(Quick::Main)));
@@ -2771,6 +2803,9 @@ impl App {
     fn prepare(&mut self, w: &What) {
         self.watch(Some(w));
         self.st.mixer = false;
+        if matches!(w, What::Home | What::Calendar | What::Player) {
+            self.check_spotify();
+        }
         if self.st.reads.is_none() && matches!(w, What::Clips | What::Shot | What::Home) {
             jobs::reads(&self.link);
         }

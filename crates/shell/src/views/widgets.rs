@@ -702,6 +702,9 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let cmd = |b| Cmd::Preview(p.key, b);
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
+        if let Some(song) = st.track.as_ref().filter(|t| t.app == p.app).and_then(smooth_platform::spotify::Song::from_track) {
+            super::home::like_button(ui, rect(keys.cx() + 76.0, keys.y, 32.0, 32.0), song, false);
+        }
     }
     let most = abreast(st, ui.ctx);
     let rows = list.len().div_ceil(most).max(1);

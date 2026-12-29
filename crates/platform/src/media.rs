@@ -386,6 +386,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 // Without news of sessions they are the ones they were, whatever object Windows hands out for them.
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c || !news.sessions && !turn && name(c) == before);
                 if !same {
+                    // Don't attach the previous player's title to a new session.
+                    song = Default::default();
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
                     news.song = true;
                 }

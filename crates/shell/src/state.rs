@@ -293,6 +293,7 @@ pub enum Act {
     Eject(u32),
     CloseWindow(isize),
     Media(os::media::Cmd),
+    Like(os::spotify::Song),
     Timer(i64),
     Focus,
     TimerPause,
@@ -657,6 +658,7 @@ pub struct State {
     pub track: Option<os::media::Track>,
     /// Since when it has been silent.
     pub silent: Option<Instant>,
+    pub like: os::spotify::Status,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
@@ -879,6 +881,7 @@ impl State {
             wanted: Default::default(),
             track: None,
             silent: None,
+            like: Default::default(),
             players: vec![],
             cover: None,
             levels: Default::default(),

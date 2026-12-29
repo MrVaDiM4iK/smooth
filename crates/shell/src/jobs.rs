@@ -47,6 +47,7 @@ pub enum Msg {
     StartPins(Option<Vec<smooth_core::tasks::Shortcut>>),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
+    Spotify(os::spotify::Song, os::spotify::Status, bool),
     Players(Vec<os::media::Player>),
     /// Recordings of the song with that key; `None` if nobody answered.
     Songs(String, Option<Vec<Song>>),
@@ -170,6 +171,20 @@ impl Link {
         let me = Mutex::new(self.clone());
         Arc::new(move |v| me.lock().unwrap().send(wrap(v)))
     }
+}
+
+/// Serialize player inspections and clicks without blocking the media session.
+/// No periodic checks and no tokens or library data stored in the profile.
+pub fn spotify(link: &Link) -> Sender<(os::spotify::Song, Option<Instant>)> {
+    let (tx, rx) = channel();
+    let link = link.clone();
+    thread("Spotify controls", move || {
+        while let Ok((song, click)) = rx.recv() {
+            let status = os::spotify::check(&song, click);
+            link.send(Msg::Spotify(song, status, click.is_some()));
+        }
+    });
+    tx
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
