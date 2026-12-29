@@ -426,6 +426,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.asked = [(1, false, false), (2, true, false), (3, true, true)].map(|(n, connect, failed)| os::net::Asked { device: n, connect, failed }).into();
             What::Quick(Quick::Bluetooth)
         }
+        "voice" | "voice-muted" | "voice-quick" | "voice-camera" | "voice-bar" => {
+            let on = name == "voice-muted";
+            st.discord = Some(os::voice::Discord { window: 0, pid: 0, muted: on, deafened: on });
+            st.in_use.microphone.push("Discord.exe".into());
+            if matches!(name, "voice-camera" | "voice-bar") {
+                st.in_use.camera.push("Camera.exe".into());
+            }
+            match name {
+                "voice-quick" => What::Quick(Quick::Main),
+                "voice-bar" => {
+                    st.cfg.repair();
+                    return Some(vec![]);
+                }
+                _ => What::Island(Island::Privacy),
+            }
+        }
         "mixer" | "mixer-empty" => {
             st.mixer = true;
             if name == "mixer-empty" {

@@ -377,6 +377,9 @@ pub enum Act {
     RunDialog,
     /// As administrator?
     Terminal(bool),
+    Voice(os::voice::Discord, os::voice::Button),
+    ShowDiscord,
+    Communication(crate::communications::Client, crate::communications::Target, bool),
     Url(String),
     Reveal(String),
     /// Take a file off the list of those opened last. The file itself stays.
@@ -663,6 +666,7 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
+    pub discord: Option<os::voice::Discord>,
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
@@ -887,6 +891,7 @@ impl State {
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
+            discord: None,
             mixer: false,
             net: Default::default(),
             battery: None,

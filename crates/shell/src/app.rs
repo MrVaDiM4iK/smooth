@@ -228,6 +228,7 @@ pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
     pub spotify: Sender<(os::spotify::Song, Option<Instant>)>,
+    pub voice: Sender<os::voice::Cmd>,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
@@ -464,6 +465,7 @@ impl App {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             spotify: jobs::spotify(&link),
+            voice: os::voice::start(st.cfg.bar.call_controls, link.post(Msg::Voice)),
             net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
@@ -1704,9 +1706,21 @@ impl App {
                     self.dirty |= topic::CELLS | topic::POWER | topic::NET;
                 }
             }
+            Msg::Voice(update) => {
+                if st.cfg.bar.call_controls {
+                    st.discord = update.call;
+                    self.dirty |= topic::PRIVACY;
+                    if update.failed {
+                        self.say("Discord", tr("Could not confirm the change. Check your voice controls in Discord."));
+                    }
+                }
+            }
             Msg::InUse(v) => {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
+                if st.cfg.bar.call_controls {
+                    let _ = self.to.voice.send(os::voice::Cmd::Refresh);
+                }
             }
             Msg::Xbox(on) => {
                 if self.xbox != on {
@@ -3682,6 +3696,10 @@ impl App {
         if [Island::Disk, Island::Gpu].into_iter().any(|i| shows(&now, i).is_some() && shows(&now, i) != shows(&was, i)) {
             self.looks = 0;
             self.later(Tick::Stats, 0);
+        }
+        if was.bar.call_controls != now.bar.call_controls {
+            self.st.discord = None;
+            let _ = self.to.voice.send(os::voice::Cmd::Enabled(now.bar.call_controls));
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);

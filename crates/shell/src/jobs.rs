@@ -61,6 +61,7 @@ pub enum Msg {
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     Cells(Vec<smooth_core::cells::Cell>),
+    Voice(os::voice::Update),
     InUse(os::privacy::InUse),
     /// Windows is in Xbox mode, or no longer.
     Xbox(bool),

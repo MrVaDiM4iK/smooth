@@ -314,6 +314,7 @@ pub fn details() -> [(Detail, &'static str); 5] {
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
+        Island::Privacy => tr("Call controls"),
         Island::Tray => tr("Tray icons"),
         Island::Desktops => tr("Virtual desktops"),
         Island::Pill => tr("Pill"),
@@ -821,6 +822,7 @@ fn islands(l: &mut List) {
         );
     }
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+    l.toggle(tr("Call controls"), tr("Discord controls and shortcuts for active calling apps"), cfg.bar.call_controls, |c| c.bar.call_controls ^= true);
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
         c.bar.tray_arrow ^= true;
         c.bar.place_tray();

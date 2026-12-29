@@ -675,6 +675,40 @@ impl App {
                     util::run(&own.unwrap_or_else(|| util::system(r"WindowsPowerShell\v1.0\powershell.exe")), "", admin);
                 });
             }
+            Act::Voice(call, button) => {
+                if self.run.hands_off || !self.st.cfg.bar.call_controls {
+                    return;
+                }
+                let cmd = smooth_platform::voice::Cmd::Toggle(call, button, Instant::now());
+                if self.st.discord != Some(call) || self.to.voice.send(cmd).is_err() {
+                    self.say("Discord", tr("Could not confirm the change. Check your voice controls in Discord."));
+                }
+            }
+            Act::ShowDiscord => {
+                if let Some(call) = self.st.discord.filter(|c| !self.run.hands_off && wins::pid(util::hwnd(c.window)) == c.pid) {
+                    self.close(false);
+                    wins::activate(call.window);
+                }
+            }
+            Act::Communication(client, target, quick) => {
+                use crate::communications::Target;
+                if self.run.hands_off || client.shortcut(&self.st, quick) != Some(target) {
+                    return;
+                }
+                match target {
+                    Target::Tray(i) => {
+                        let icon = &self.st.tray[i];
+                        if util::process_path(tray::owner_pid(icon)).is_some_and(|p| client.owns(&p)) {
+                            self.tray_icon(i, at, tray::Click::Right);
+                        }
+                    }
+                    Target::Window(h, pid) if wins::pid(util::hwnd(h)) == pid => {
+                        self.close(false);
+                        wins::activate(h);
+                    }
+                    _ => {}
+                }
+            }
             Act::Url(u) => {
                 self.expect();
                 self.close(false);

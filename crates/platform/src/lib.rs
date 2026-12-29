@@ -41,6 +41,7 @@ pub mod taskbar;
 pub mod tray;
 pub mod util;
 pub mod vault;
+pub mod voice;
 pub mod vpn;
 pub mod wallpaper;
 pub mod web;

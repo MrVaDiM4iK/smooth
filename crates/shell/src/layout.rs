@@ -49,6 +49,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    // The same goes for the call controls while there is no call.
+    items.retain(|i| i.kind != Island::Privacy || i.w > 0.0);
     // A panel that grows out of the pill brings it back while it is open.
     if (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor) {
         items.retain(|i| i.kind != Island::Pill);
@@ -68,7 +70,13 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // clicked goes after all that is to be read.
         let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::ShowDesktop), from_pill(i));
         // Keep the island showing an open panel even if its button would no longer fit.
-        let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
+        let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else {
+            match items.iter_mut().find(|i| i.kind == Island::Privacy && i.w > bar::COMPACT) {
+                Some(i) if room < least => i.w = bar::COMPACT,
+                _ => break,
+            }
+            continue;
+        };
         items.retain(|i| i.kind != out);
     }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
@@ -159,7 +167,7 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
 /// Islands that are switched on and find no room on a screen.
 pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
-    let empty = |i: Island| i == Island::Tray && st.cfg.bar.edge.turn(bar::size(st, sh, ctx, i)).0 == 0.0;
+    let empty = |i: Island| matches!(i, Island::Tray | Island::Privacy) && st.cfg.bar.edge.turn(bar::size(st, sh, ctx, i)).0 == 0.0;
     st.islands_on(ctx.monitor).filter(|i| !empty(*i) && !there.iter().any(|t| t.0 == *i)).collect()
 }
 /// Where along the bar a pill of that length goes when it comes out without the others: into the middle, or to its end.
@@ -347,6 +355,29 @@ mod tests {
                 assert!(on_screen(ctx, r) && edge.seat((ctx.w, ctx.h), r).off >= strip(&st) + MARGIN, "{edge:?} {c:?} {r:?}");
             }
         }
+    }
+    #[test]
+    fn only_communication_controls_get_a_separate_slot() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let idle = islands(&st, &sh, &mut ctx, None);
+        assert!(!idle.iter().any(|p| p.0 == Island::Privacy));
+        st.in_use.camera.push("Camera".into());
+        let camera = islands(&st, &sh, &mut ctx, None);
+        assert_eq!(camera.len(), idle.len());
+        assert!(!camera.iter().any(|p| p.0 == Island::Privacy));
+        st.discord = Some(smooth_platform::voice::Discord { window: 1, pid: 1, muted: true, deafened: false });
+        let active = islands(&st, &sh, &mut ctx, None);
+        assert_eq!(active.len(), idle.len() + 1);
+        let pill = active.iter().find(|p| p.0 == Island::Privacy).unwrap().1;
+        assert_eq!((pill.w, pill.h), (108.0, bar::H));
+        assert!(active.windows(2).all(|p| p[0].1.right() <= p[1].1.x));
+        st.in_use.camera.clear();
+        st.discord = None;
+        let held = islands(&st, &sh, &mut ctx, Some((Island::Status, (384.0, 420.0))));
+        let open = held.iter().find(|p| p.0 == Island::Status).unwrap().1;
+        assert_eq!((open.w, open.h), (384.0, 420.0));
+        assert_eq!(islands(&st, &sh, &mut ctx, None), idle);
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {

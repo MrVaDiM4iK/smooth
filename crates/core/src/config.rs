@@ -228,6 +228,8 @@ pub enum Island {
     Tray,
     Desktops,
     ShowDesktop,
+    /// Call controls appear while a supported client is active.
+    Privacy,
 }
 
 impl Island {
@@ -247,6 +249,7 @@ impl Island {
         Island::Batteries,
         Island::Tray,
         Island::Desktops,
+        Island::Privacy,
         Island::ShowDesktop,
     ];
     /// Those that measure the computer.
@@ -255,7 +258,7 @@ impl Island {
     }
     /// The pill, the apps and the clock are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status | Island::Privacy)
     }
 }
 
@@ -549,6 +552,8 @@ pub struct Bar {
     /// Start follows the bar until its first edit.
     pub start_button: StartButton,
     pub start_pins: Option<crate::start::StartPins>,
+    /// Offer the voice controls of Discord, and ways to other programs in a call.
+    pub call_controls: bool,
     /// Persistent notification icon identities, in the order they were pinned: `guid:…`, or what `tray_key` says.
     pub tray_pins: Vec<String>,
     /// The others the way somebody has put them. New ones come last.
@@ -683,7 +688,7 @@ impl Bar {
         use Island::*;
         let is = |i: &Island| self.zone(*i).is_some();
         let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
-        let status = [Tray, Status].into_iter().filter(is);
+        let status = [Privacy, Tray, Status].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
@@ -692,6 +697,18 @@ impl Bar {
             }
             Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
         };
+    }
+    /// Put the call controls just outside the clock, without parting it from the tray.
+    fn place_calls(&mut self) {
+        let zone = self.zone(Island::Status).unwrap_or_default();
+        let row = self.row_mut(zone);
+        let status = row.iter().position(|i| *i == Island::Status).unwrap_or(0);
+        let at = if zone != Zone::Right && row[..status].contains(&Island::Apps) {
+            status + 1 + usize::from(row.get(status + 1) == Some(&Island::Tray))
+        } else {
+            status - usize::from(row[..status].last() == Some(&Island::Tray))
+        };
+        row.insert(at.min(row.len()), Island::Privacy);
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
@@ -753,6 +770,9 @@ impl Bar {
             if !seen.contains(&must) {
                 self.order.insert(at.min(self.order.len()), must);
             }
+        }
+        if !seen.contains(&Island::Privacy) {
+            self.place_calls();
         }
         for s in self.screens.values_mut() {
             // The pill is what comes out when the rest of the bar is hidden.
@@ -1133,7 +1153,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Privacy, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
             locked: false,
@@ -1181,6 +1201,7 @@ impl Default for Bar {
             start_button: StartButton::Smooth,
             profiles: BTreeMap::new(),
             start_pins: None,
+            call_controls: true,
             tray_pins: vec![],
             tray_order: vec![],
             by_tray: vec![],
@@ -1694,6 +1715,43 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
+    fn optional_voice_controls_preserve_existing_layout() {
+        let mut c = Config::parse("[bar]\nall_screens = false");
+        assert!(c.bar.call_controls && !c.bar.all_screens);
+        c.bar.call_controls = false;
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn privacy_migrates_outside_status_without_splitting_the_tray() {
+        use Island::*;
+        assert_eq!(Config::default().bar.order, [Disk, Memory, Cpu, Privacy, Status, Pill, Apps, Ai]);
+        for (before, after) in [
+            (vec![Pill, Apps, Status, Ai], vec![Pill, Apps, Status, Privacy, Ai]),
+            (vec![Status, Pill, Apps], vec![Privacy, Status, Pill, Apps]),
+            (vec![Pill, Apps, Tray, Status], vec![Pill, Apps, Tray, Status, Privacy]),
+            (vec![Pill, Apps, Status, Tray, Ai], vec![Pill, Apps, Status, Tray, Privacy, Ai]),
+            (vec![Cpu, Tray, Status, Apps, Pill], vec![Cpu, Privacy, Tray, Status, Apps, Pill]),
+            (vec![Status, Tray, Apps, Pill], vec![Privacy, Status, Tray, Apps, Pill]),
+        ] {
+            let mut old = Config::default();
+            old.bar.order = before;
+            let migrated = Config::parse(&toml::to_string(&old).unwrap());
+            assert_eq!(migrated.bar.order, after);
+            assert_eq!(Config::parse(&toml::to_string(&migrated).unwrap()), migrated);
+        }
+    }
+
+    #[test]
+    fn privacy_keeps_its_own_position_when_voice_controls_are_off() {
+        use Island::*;
+        let mut c = Config::parse("[bar]\ncall_controls = false\norder = ['pill', 'privacy', 'apps', 'status', 'privacy']");
+        assert_eq!(c.bar.order, [Pill, Privacy, Apps, Status]);
+        c.bar.order = vec![Status, Pill, Apps, Privacy];
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
+    }
+
+    #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
         assert!(c.bar.tray_pins.is_empty() && !c.bar.order.contains(&Island::Tray));
@@ -1704,7 +1762,7 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.tray_pins, ["guid:2222"]);
-        c.bar.order.rotate_left(1);
+        c.bar.order.rotate_left(2);
         c.bar.toggle_tray_pin("guid:2222");
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
@@ -1848,7 +1906,7 @@ mod tests {
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
         assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", 100.0));
-        for must in [Island::Pill, Island::Apps, Island::Status] {
+        for must in [Island::Pill, Island::Apps, Island::Status, Island::Privacy] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
