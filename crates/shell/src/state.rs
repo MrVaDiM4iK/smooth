@@ -750,6 +750,8 @@ pub struct State {
     pub timer: Option<Timer>,
 
     // The interface itself.
+    /// Home was opened with the clock, so it grows there and not out of the pill.
+    pub home_at_clock: bool,
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
@@ -950,6 +952,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            home_at_clock: false,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
@@ -1069,6 +1072,14 @@ impl State {
     pub fn long_date(&self, day: Date) -> String {
         self.dated(day).map_or_else(|| i18n::long_date(day), |d| i18n::weekday_and_day(day.weekday(), &d.number, &d.month))
     }
+    /// With the year.
+    pub fn full_date(&self, day: Date) -> String {
+        self.dated(day).map_or_else(|| i18n::full_date(day), |d| format!("{} {}", self.long_date(day), d.year))
+    }
+    /// Whether the home panel tells the year and the seconds.
+    pub fn exact(&self) -> bool {
+        self.cfg.status.date == DateShows::Short
+    }
     pub fn month_year(&self, day: Date) -> String {
         self.dated(day).map_or_else(|| i18n::month_year(day), |d| i18n::month_and_year(&d.title, &d.year))
     }
@@ -1083,6 +1094,7 @@ impl State {
         let short = || self.dated(day).map_or_else(|| os::util::short_date(day), |d| d.digits.clone());
         match how {
             DateShows::Day => format!("{d} {}", self.day_number(day)),
+            DateShows::Short => self.dated(day).map_or_else(|| os::util::day_month(day), |d| d.digits.clone()),
             DateShows::Windows => short(),
             DateShows::Full => format!("{d} {}", short()),
             DateShows::Off => String::new(),
@@ -1623,10 +1635,10 @@ pub mod tests {
         st.cfg.bar.on_screen("tv", |s| (s.hide, s.without) = (Some(Hide::Always), vec![Island::Status]));
         st.only = Some("tv".into());
         assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
-        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (7, 6));
+        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (8, 7));
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
-        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));
+        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 8, None));
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {

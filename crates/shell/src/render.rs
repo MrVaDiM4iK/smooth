@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, DateShows, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
@@ -144,6 +144,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-clock" => {
+            // An hour of one digit, as nothing may be left empty beside it.
+            st.day = Date::new(2026, 12, 28);
+            st.now = st.day.at(4 * 60 + 44);
+            st.cfg.status.date = DateShows::Short;
+            st.cfg.bar.order = vec![Island::Cpu, Island::Gpu, Island::Apps, Island::Pill, Island::Batteries, Island::Status];
+            return Some(vec![]);
+        }
+        "home-clock" => {
+            st.cfg.status.date = DateShows::Short;
+            st.home_at_clock = true;
+            What::Home
+        }
         "spotify" | "spotify-saved" | "spotify-warning" => {
             st.track.as_mut()?.app = "Spotify.exe".into();
             st.like = match name {
@@ -885,7 +898,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
 }
 /// Where that would be opened from: its island, or one of the apps.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
-    let owner = overlay::panel_owner(w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
+    let owner = overlay::panel_owner(st, w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
     let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
     if owner != Island::Apps {
         return r;

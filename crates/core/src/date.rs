@@ -119,6 +119,21 @@ fn time(minutes: i64, h24: bool, seconds: String) -> String {
     }
 }
 
+/// The way Windows writes a short date, such as `dd.MM.yyyy`, without the year and what divides it from the rest.
+pub fn without_year(short: &str) -> String {
+    let (mut out, mut quoted) = (String::new(), false);
+    for c in short.chars() {
+        match c {
+            // Words in quotes belong to the year, such as `'г.'`.
+            '\'' => quoted = !quoted,
+            'y' | 'g' => {}
+            _ if quoted => {}
+            c => out.push(c),
+        }
+    }
+    out.trim_matches(|c: char| !c.is_ascii_alphabetic()).to_string()
+}
+
 /// `1:05`, `1:02:03`.
 pub fn countdown(secs: i64) -> String {
     let s = secs.max(0);
@@ -204,6 +219,11 @@ mod tests {
     fn formats() {
         assert_eq!(stamp(Date::new(2026, 12, 25).at(14 * 60 + 3) + 7), "2026-12-25 140307");
         assert_eq!(clock(13 * 60 + 5, true), "13:05");
+        for (short, day) in
+            [("dd.MM.yyyy", "dd.MM"), ("M/d/yyyy", "M/d"), ("yyyy-MM-dd", "MM-dd"), ("d. M. yyyy", "d. M"), ("yyyy. MM. dd.", "MM. dd"), ("dd.MM.yyyy 'г.'", "dd.MM"), ("yy/M/d", "M/d")]
+        {
+            assert_eq!(without_year(short), day, "{short}");
+        }
         assert_eq!((clock_seconds(5 * 60 + 7, false), clock_seconds(5 * 60 + 7, true)), ("12:05:07 AM".into(), "0:05:07".into()));
         assert_eq!(clock_seconds(Date::new(2026, 12, 25).at(12 * 60 + 32) + 5, false), "12:32:05 PM");
         assert_eq!(countdown(3723), "1:02:03");

@@ -238,6 +238,22 @@ pub fn short_date(d: smooth_core::date::Date) -> String {
     text(&b)
 }
 
+/// A day and its month as numbers, in the order chosen in the region settings of Windows, such as `28.12`.
+pub fn day_month(d: smooth_core::date::Date) -> String {
+    let day = SYSTEMTIME { wYear: d.y as u16, wMonth: d.m as u16, wDay: d.d as u16, ..Default::default() };
+    let (mut how, mut b) = ([0u16; 80], [0u16; 80]);
+    // No name of a region means that of the user.
+    unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTDATE, Some(&mut how)) };
+    let how = smooth_core::date::without_year(&text(&how));
+    unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), Some(&day), &HSTRING::from(how), Some(&mut b), PCWSTR::null()) };
+    text(&b)
+}
+/// Milliseconds until the clock shows the next second, and a few more to be past it.
+pub fn to_next_second() -> u64 {
+    let past = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis());
+    1005 - past as u64
+}
+
 /// Choices the user made in Windows that the shell follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SystemLook {

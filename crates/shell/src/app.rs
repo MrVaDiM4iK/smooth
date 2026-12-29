@@ -3,7 +3,7 @@
 use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{floats, in_the_middle, panel_owner, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -865,6 +865,8 @@ impl App {
                     ms + 2
                 },
             );
+        } else if self.st.exact() && self.panel() == Some(&What::Home) {
+            self.after(Tick::Second, util::to_next_second());
         } else if (card || self.progress()) && playing {
             self.after(Tick::Second, 1000);
         }
@@ -933,12 +935,14 @@ impl App {
                 self.st.now = util::local_now();
                 self.dirty |= topic::SECOND;
                 // Right when the second changes, or the clock would now and then skip one.
-                let into = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis());
-                self.after(Tick::Clock, 1005 - into as u64);
+                self.after(Tick::Clock, util::to_next_second());
             }
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.over()) {
                     self.timer_done();
+                }
+                if self.st.exact() && self.panel() == Some(&What::Home) {
+                    self.st.now = util::local_now();
                 }
                 let song = self.progress() || self.music_card();
                 self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 };
@@ -2754,7 +2758,7 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
-            What::Start if floats(&self.st, &what) => Island::Apps,
+            What::Start if floats(&self.st, &what) || panel_owner(&self.st, &what) == Some(Island::Apps) => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
@@ -2770,6 +2774,9 @@ impl App {
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         let fresh = self.panel() != Some(&what);
+        if fresh {
+            self.st.home_at_clock = false;
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.cover();
@@ -2814,6 +2821,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.st.home_at_clock = false;
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;

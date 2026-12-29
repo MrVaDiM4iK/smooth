@@ -129,8 +129,9 @@ choice!(
     Percentage { Always, Low, Never }
 );
 choice!(
-    /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
-    DateShows { Day, Windows, Full, Off }
+    /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front. `Short` is
+    /// `28.12 | 4:20`, and then the home panel has the year and the seconds.
+    DateShows { Day, Short, Windows, Full, Off }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
@@ -167,8 +168,8 @@ choice!(
     AppsAs { Grid, List }
 );
 choice!(
-    /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
-    StartAt { Pill, Middle, Button }
+    /// Where Start opens: out of the apps, where its button is, out of the pill, in the middle of the screen, or at its button.
+    StartAt { Apps, Pill, Middle, Button }
 );
 choice!(
     /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.
@@ -552,6 +553,9 @@ pub struct Bar {
     /// Start follows the bar until its first edit.
     pub start_button: StartButton,
     pub start_pins: Option<crate::start::StartPins>,
+    /// Islands that were switched off since the start: from which row, and what came after them there.
+    #[serde(skip)]
+    pub gone: Vec<(Island, Zone, Vec<Island>)>,
     /// Offer the voice controls of Discord, and ways to other programs in a call.
     pub call_controls: bool,
     /// Persistent notification icon identities, in the order they were pinned: `guid:…`, or what `tray_key` says.
@@ -653,13 +657,25 @@ impl Bar {
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
-        if self.zone(i) == to {
+        let from = self.zone(i);
+        if from == to {
             return;
+        }
+        if let (Some(z), None) = (from, to) {
+            let after = self.row(z).iter().copied().skip_while(|x| *x != i).skip(1).collect();
+            self.gone.retain(|g| g.0 != i);
+            self.gone.push((i, z, after));
         }
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
         }
         let Some(z) = to else { return };
+        // Back in the place it had before it was switched off.
+        if let Some((_, _, after)) = self.gone.iter().position(|g| g.0 == i).map(|n| self.gone.remove(n)).filter(|g| g.1 == z) {
+            if let Some(at) = after.iter().find_map(|a| self.row(z).iter().position(|x| x == a)) {
+                return self.row_mut(z).insert(at, i);
+            }
+        }
         let row = self.row_mut(z);
         row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
     }
@@ -1201,6 +1217,7 @@ impl Default for Bar {
             start_button: StartButton::Smooth,
             profiles: BTreeMap::new(),
             start_pins: None,
+            gone: vec![],
             call_controls: true,
             tray_pins: vec![],
             tray_order: vec![],
@@ -1273,7 +1290,7 @@ impl Default for SearchCfg {
             files: true,
             everything: false,
             windows_start: false,
-            start_at: StartAt::Pill,
+            start_at: StartAt::Apps,
             start_size: StartSize::Normal,
             pinned: true,
             recent: true,
@@ -1414,6 +1431,18 @@ impl Config {
         // Up to 0.6 a week began on Monday or on Sunday, whatever Windows said.
         if let Some(monday) = t.get("general").filter(|g| g.get("week").is_none()).and_then(|g| g.get("week_starts_monday")?.as_bool()) {
             c.general.week = if monday { Week::Monday } else { Week::Sunday };
+        }
+        // Up to 0.6.108 this fork had a switch of its own for the date in numbers, and other names for two sizes.
+        let old = |s: &str, k: &str| t.get(s).and_then(|x| x.get(k));
+        if old("status", "date").is_none() && old("general", "windows_clock").and_then(|v| v.as_bool()) == Some(true) {
+            c.status.date = DateShows::Short;
+        }
+        let number = |v: &toml::Value| v.as_float().or(v.as_integer().map(|n| n as f64)).map(|n| n as f32);
+        if let Some(m) = old("bar", "margin").filter(|_| old("bar", "distance").is_none()).and_then(number) {
+            c.bar.distance = m;
+        }
+        if let Some(s) = old("look", "shadow").filter(|_| old("look", "shadows").is_none()).and_then(number) {
+            c.look.shadows = s * 100.0;
         }
         c.repair();
         c
@@ -1715,6 +1744,33 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
+    fn an_island_comes_back_where_it_was() {
+        use Island::*;
+        let mut b = Bar { order: vec![Memory, Pill, Apps, Batteries, Tray, Status], right: vec![Cpu, Gpu, ShowDesktop], ..Default::default() };
+        let was = (b.order.clone(), b.right.clone());
+        for i in [Batteries, Memory, Cpu, Gpu, ShowDesktop] {
+            let zone = b.zone(i);
+            b.put(i, None);
+            assert_eq!(b.zone(i), None);
+            b.put(i, zone);
+            assert_eq!((b.order.clone(), b.right.clone()), was, "{i:?}");
+        }
+        // Also when its neighbour has gone in the meantime.
+        b.put(Batteries, None);
+        b.put(Tray, None);
+        b.put(Batteries, Some(Zone::Middle));
+        assert_eq!(b.order, [Memory, Pill, Apps, Batteries, Status]);
+    }
+
+    #[test]
+    fn what_the_fork_wrote_before_0_7_is_understood() {
+        let c = Config::parse("[general]\nwindows_clock = true\n[bar]\nmargin = 4.0\n[look]\nshadow = 0.445");
+        assert_eq!((c.status.date, c.bar.distance, c.look.shadows), (DateShows::Short, 4.0, 45.0));
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
+        assert_eq!(Config::parse("[general]\nwindows_clock = true\n[status]\ndate = 'off'").status.date, DateShows::Off);
+    }
+
+    #[test]
     fn optional_voice_controls_preserve_existing_layout() {
         let mut c = Config::parse("[bar]\nall_screens = false");
         assert!(c.bar.call_controls && !c.bar.all_screens);
@@ -1772,12 +1828,12 @@ mod tests {
     fn an_island_is_in_one_row_only() {
         use Island::*;
         let mut c = Config::parse("[bar]\nleft = ['disk', 'disk', 'tray']\nright = ['tray', 'status']\norder = ['disk', 'pill', 'status', 'apps', 'cpu']").bar;
-        assert_eq!((&c.left[..], &c.order[..], &c.right[..]), (&[Disk, Tray][..], &[Pill, Apps, Cpu][..], &[Status][..]));
-        assert_eq!(c.islands().collect::<Vec<_>>(), [Disk, Tray, Pill, Apps, Cpu, Status]);
+        assert_eq!((&c.left[..], &c.order[..], &c.right[..]), (&[Disk, Tray][..], &[Pill, Apps, Cpu][..], &[Privacy, Status][..]));
+        assert_eq!(c.islands().collect::<Vec<_>>(), [Disk, Tray, Pill, Apps, Cpu, Privacy, Status]);
         c.put(Github, Some(Zone::Right));
         c.put(ShowDesktop, Some(Zone::Right));
         c.put(Memory, Some(Zone::Right));
-        assert_eq!(c.right, [Memory, Github, Status, ShowDesktop], "the corner keeps what is in it");
+        assert_eq!(c.right, [Memory, Github, Privacy, Status, ShowDesktop], "the corner keeps what is in it");
         c.put(Disk, Some(Zone::Middle));
         c.put(Disk, Some(Zone::Middle));
         c.put(Cpu, None);
@@ -1789,6 +1845,7 @@ mod tests {
         c.left.clear();
         c.repair();
         assert_eq!(c.order, [Pill, Disk, Apps]);
+        c.gone.clear();
         let all = Config { bar: c, ..Default::default() };
         assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
     }
@@ -1796,11 +1853,11 @@ mod tests {
     fn the_button_for_the_desktop_keeps_its_corner() {
         use Island::*;
         let old = Config::parse("[bar]\norder = ['status', 'pill', 'apps', 'show-desktop']").bar;
-        assert_eq!((&old.order[..], &old.right[..]), (&[Status, Pill, Apps][..], &[ShowDesktop][..]));
+        assert_eq!((&old.order[..], &old.right[..]), (&[Privacy, Status, Pill, Apps][..], &[ShowDesktop][..]));
         // Elsewhere it was one of the row, and so it is wherever somebody has put it since.
         let old = Config::parse("[bar]\norder = ['show-desktop', 'status', 'pill', 'apps']").bar;
         assert_eq!((old.order[0], old.right.len()), (ShowDesktop, 0));
-        assert_eq!(Config::parse("[bar]\nright = []\norder = ['status', 'pill', 'apps', 'show-desktop']").bar.order[3], ShowDesktop);
+        assert_eq!(Config::parse("[bar]\nright = []\norder = ['status', 'pill', 'apps', 'show-desktop']").bar.order[4], ShowDesktop);
     }
     #[test]
     fn a_ready_made_layout_moves_what_is_there() {
@@ -1810,17 +1867,17 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Privacy, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Privacy, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Privacy, Tray, Status, Pill, Apps, Ai][..], &[][..]));
     }
     #[test]
     fn a_bar_on_some_screens() {
@@ -1915,7 +1972,7 @@ mod tests {
     fn one_unknown_entry_does_not_cost_the_list() {
         // An island of a newer version, after going back to this one.
         let c = Config::parse("[bar]\norder = [\"tray\", \"status\", \"from-tomorrow\", \"apps\", \"pill\"]\npins = [\"a\", 7, \"b\"]\n");
-        assert_eq!(c.bar.order, [Island::Tray, Island::Status, Island::Apps, Island::Pill]);
+        assert_eq!(c.bar.order, [Island::Privacy, Island::Tray, Island::Status, Island::Apps, Island::Pill]);
         assert_eq!(c.bar.pins, Some(vec!["a".into(), "b".into()]));
         let c = Config::parse("[ai.accounts]\nclaude = \"hidden\"\ncodex = \"somewhere\"\n");
         assert_eq!(c.ai.accounts, BTreeMap::from([("claude".into(), Showing::Hidden)]));

@@ -145,12 +145,12 @@ pub fn draw(ui: &mut Ui) {
         ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), 15.0, Act::Open(What::Update));
         head.cut_right(8.0);
     }
-    let time = st.clock(minutes(st.now));
+    let time = if st.exact() { smooth_core::date::clock_seconds(st.now, st.h24()) } else { st.clock(minutes(st.now)) };
     let w = ui.p.measure(&time, 30.0, 600) + 6.0;
     ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
     head.cut_right(10.0);
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
-    let mut date = capital(&st.long_date(st.today()));
+    let mut date = capital(&if st.exact() { st.full_date(st.today()) } else { st.long_date(st.today()) });
     if let Some(d) = st.second(st.today()) {
         date += &format!(" · {}", d.full);
     }

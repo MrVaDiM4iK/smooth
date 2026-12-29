@@ -61,16 +61,19 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    panel_owner(w).filter(|_| !floats(st, w))
+    panel_owner(st, w).filter(|_| !floats(st, w))
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(st, w).is_some() && (st.cfg.bar.floats() || *w == What::Start && matches!(st.cfg.search.start_at, StartAt::Middle | StartAt::Button))
 }
 
 /// The island that normally expands, even when the panel is set to float.
-pub fn panel_owner(w: &What) -> Option<Island> {
+pub fn panel_owner(st: &State, w: &What) -> Option<Island> {
     match w {
+        What::Home if st.home_at_clock => Some(Island::Status),
+        // Its button is among the apps, and the pill can be anywhere on the bar.
+        What::Start if st.cfg.search.start_at == StartAt::Apps && st.cfg.bar.zone(Island::Apps).is_some() => Some(Island::Apps),
         What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
@@ -619,7 +622,7 @@ impl Overlay {
         // Beside an upright bar a panel comes out of its island and goes back into it.
         let (side, scale) = (self.side, self.scale);
         let source = |w: &What, bar: &[(Island, Surface)]| {
-            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
+            let i = panel_owner(st, w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
@@ -665,7 +668,7 @@ impl Overlay {
                             }
                         }
                         if *i == Island::Apps {
-                            s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
+                            s.page.turn(&cx, grown.is_none() && panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                         }
                         painted
                     };
@@ -1604,7 +1607,14 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
-            for what in [What::Start, What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {
+            assert_eq!(grows_from(&st, &What::Start), (!floating).then_some(Island::Apps));
+            st.cfg.search.start_at = StartAt::Pill;
+            assert_eq!(grows_from(&st, &What::Start), (!floating).then_some(Island::Pill));
+            st.cfg.search.start_at = StartAt::Apps;
+            st.home_at_clock = true;
+            assert_eq!(grows_from(&st, &What::Home), (!floating).then_some(Island::Status));
+            st.home_at_clock = false;
+            for what in [What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             for what in [What::Quick(Quick::Main), What::Weather] {
@@ -1652,9 +1662,9 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for (floating, edge) in [(false, Edge::Bottom), (true, Edge::Bottom), (true, Edge::Left)] {
             (st.cfg.bar.floating_panels, st.cfg.bar.edge) = (floating && !edge.upright(), edge);
-            for at in [StartAt::Pill, StartAt::Middle, StartAt::Button] {
+            for at in [StartAt::Apps, StartAt::Pill, StartAt::Middle, StartAt::Button] {
                 st.cfg.search.start_at = at;
-                assert_eq!(floats(&st, &What::Start), floating || at != StartAt::Pill);
+                assert_eq!(floats(&st, &What::Start), floating || matches!(at, StartAt::Middle | StartAt::Button));
                 assert_eq!(floats(&st, &What::Home), floating, "the others do not care");
             }
         }

@@ -19,7 +19,11 @@ use smooth_platform::stats::{Disk, Gpu};
 use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
-pub const PILL_H: f32 = 46.0;
+/// As tall as the islands beside it.
+pub const PILL_H: f32 = H;
+/// Where the first of two lines of text starts in the pill at rest; the second is `LINE` below.
+const TEXT_Y: f32 = (PILL_H - 34.0) / 2.0;
+const LINE: f32 = 17.0;
 pub const SLOT: f32 = 42.0;
 /// The call controls where there is no room for all of them.
 pub const COMPACT: f32 = 44.0;
@@ -27,7 +31,7 @@ pub const COMPACT: f32 = 44.0;
 pub const START: &str = "start:";
 pub const BIN: &str = "shell:RecycleBinFolder";
 /// The picture of a screenshot in the pill.
-const SHOT_H: f32 = 34.0;
+const SHOT_H: f32 = 30.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
 /// The most room for words of one's own.
@@ -97,6 +101,11 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
             let up = if size < 14.0 { sh.baseline(s, size, weight) - sh.baseline("0", 13.0, 400) } else { 0.0 };
             ui.text(s, r.offset(0.0, -up), size, weight, col)
         });
+    }
+    /// Text in just the space it takes, for where a hair too much would be seen.
+    fn tight(&mut self, s: &str, size: f32, weight: u16, col: Color) {
+        let w = self.wide(s, size, weight);
+        self.add(w, |ui, r| ui.text(s, rect(r.x, r.y, r.w + 2.0, r.h), size, weight, col));
     }
     fn wide(&self, s: &str, size: f32, weight: u16) -> f32 {
         self.sh.measure(s, size, weight, None).0
@@ -848,9 +857,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(6.0);
                 return;
             }
-            let long = st.long_date(day) + &st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
+            let second = st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
+            let (long, full) = (st.long_date(day) + &second, st.full_date(day) + &second);
             let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
-            chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
+            chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&full)), Act::Toggle(opens), &mut |f| {
                 let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
                 if f.down {
                     return lines(f, if clock { &time } else { "" }, &date);
@@ -864,6 +874,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         ui.center(&time, rect(r.x, r.cy() - 16.0, r.w, 17.0), 12.5, 600, c.text);
                         ui.center(&date, rect(r.x, r.cy() + 1.0, r.w, 14.0), 11.0, 400, c.dim);
                     });
+                }
+                if st.cfg.status.date == DateShows::Short {
+                    f.tight(&date, 13.5, 600, c.text);
+                    f.add(17.0, |ui, r| ui.p.divider(r, 12.0, c.dim.alpha(0.4)));
+                    // The digits are all of one width, so this only changes when an hour gets a second digit.
+                    return f.tight(&time, 13.5, 600, c.text);
                 }
                 if !date.is_empty() {
                     f.text(&date, 13.0, 400, c.dim);
@@ -1334,7 +1350,7 @@ const COVER: f32 = 48.0;
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
     let full = ui.p.measure(&t.title, 13.0, 600);
-    let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+    let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, TEXT_Y, r.w, 18.0), Some(rect(r.x, TEXT_Y + LINE, r.w, 16.0))) };
     let style = Ui::style(13.0, 600, c.text, Align::Left);
     if full > r.w && st.cfg.look.marquee && st.moves() && !st.saving() {
         ui.out.marquee = Some((title, t.title.clone(), style));
@@ -1424,8 +1440,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 if n > 1 {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
-                ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(doing(a.phase), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
+                ui.text(&title, rect(r.x, TEXT_Y, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(doing(a.phase), rect(r.x, TEXT_Y + LINE, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
             });
             f.gap(18.0);
         }
@@ -1574,8 +1590,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let (title, sub) = (tr("Screenshot"), tr("Drag it anywhere"));
             let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                ui.text(title, rect(r.x, TEXT_Y, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(sub, rect(r.x, TEXT_Y + LINE, r.w, 16.0), 11.5, 400, c.dim);
             });
             f.gap(20.0);
         }
@@ -2087,7 +2103,7 @@ mod tests {
             for i in Island::ALL.iter().copied() {
                 let (w, h) = size(&st, &sh, ctx, i);
                 assert_eq!(w, if i == Island::Pill { PILL_H } else { H }, "{i:?}");
-                assert!(h > 0.0 || i == Island::Tray, "{i:?}");
+                assert!(h > 0.0 || matches!(i, Island::Tray | Island::Privacy), "{i:?}");
             }
             assert_eq!(size(&st, &sh, ctx, Island::Pill).1, pill_slot(&st, &sh));
             // Pointed at it says all, and is as wide as on a bar that lies.
@@ -2105,7 +2121,8 @@ mod tests {
         for size in [Bar::ICON_SIZE_MIN, 26.0, Bar::ICON_SIZE_MAX] {
             let big = size * Bar::GROWTH_MAX;
             for edge in Edge::ALL.iter().copied() {
-                let on = edge.turn((SLOT, PILL_H));
+                // Not PILL_H, which is lower in this fork. The islands of the apps are as they were.
+                let on = edge.turn((SLOT, 46.0));
                 let slot = rect(0.0, 0.0, on.0, on.1);
                 let (icon, dot) = (place(slot, size, edge), mark(slot, edge, 10.0, 16.0));
                 let (icon, dot) = (edge.seat(on, icon), edge.seat(on, dot));

@@ -223,6 +223,8 @@ struct Head {
     half_days: Vec<&'static str>,
     /// How a date is written, with `{weekday}`, `{day}` and `{month}`.
     long_date: &'static str,
+    /// The same with `{year}` as well. Without it the year goes last.
+    full_date: &'static str,
     /// The same with `{month}` and `{year}`.
     month_year: &'static str,
     months: Vec<&'static str>,
@@ -267,6 +269,7 @@ impl Head {
             first_day: "1",
             half_days: vec!["{} AM", "{} PM"],
             long_date: "{weekday}, {month} {day}",
+            full_date: "",
             month_year: "{month} {year}",
             months: vec![],
             months_nominative: vec![],
@@ -302,6 +305,7 @@ impl Head {
                 "first_day" => c.first_day = value,
                 "half_days" => c.half_days = list(value),
                 "long_date" => c.long_date = value,
+                "full_date" => c.full_date = value,
                 "month_year" => c.month_year = value,
                 "months" => c.months = list(value),
                 "months_nominative" => c.months_nominative = list(value),
@@ -471,9 +475,36 @@ pub fn tr(en: &'static str) -> &'static str {
 pub fn english(shown: &str) -> Option<&'static str> {
     current().texts().one.iter().find(|(_, t)| **t == shown).map(|(en, _)| *en)
 }
+/// Texts of this fork. They are there in Russian; languages without them show them in English.
+const FORK: &[&str] = &[
+    "Add to Liked Songs",
+    "At the apps",
+    "Batteries",
+    "Call controls",
+    "Check Liked Songs in Spotify",
+    "Controller",
+    "Could not confirm the change. Check your voice controls in Discord.",
+    "Deafen in Discord",
+    "Discord controls and shortcuts for active calling apps",
+    "Discord voice chat",
+    "Fluxer menu · Mute and deafen in voice chat",
+    "Headphones",
+    "In Liked Songs",
+    "Mute in Discord",
+    "No devices with a battery",
+    "Open Spotify and try again",
+    "Open Spotify to check Liked Songs",
+    "Phone",
+    "Saving to Liked Songs…",
+    "Undeafen in Discord",
+    "Unmute in Discord",
+    "Wireless device",
+    "~{}%",
+];
 /// Whether every language other than English has this text.
 pub fn known(en: &str) -> bool {
-    LOCALES.iter().skip(1).all(|l| l.texts().one.contains_key(en))
+    let ours = FORK.contains(&en);
+    LOCALES.iter().skip(1).filter(|l| !ours || l.code == "ru").all(|l| l.texts().one.contains_key(en))
 }
 
 /// What to understand: English, the language in use, and those the user has a keyboard for.
@@ -555,8 +586,20 @@ pub fn long_date(d: crate::date::Date) -> String {
 }
 /// The same with the day and the month of another calendar.
 pub fn weekday_and_day(w: usize, day: &str, month: &str) -> String {
+    write_date(current().head().long_date, w, day, month)
+}
+/// `Thursday, December 24, 2026` / `czwartek, 24 grudnia 2026`.
+pub fn full_date(d: crate::date::Date) -> String {
+    let how = match current().head() {
+        h if h.full_date.is_empty() => format!("{} {{year}}", h.long_date),
+        h => h.full_date.to_string(),
+    };
+    let month = name(|c| &c.months, (d.m.max(1) as usize - 1) % 12);
+    write_date(&how, d.weekday(), &d.d.to_string(), month).replace("{year}", &d.y.to_string())
+}
+fn write_date(how: &str, w: usize, day: &str, month: &str) -> String {
     let day = if day == "1" { first_day() } else { day };
-    current().head().long_date.replace("{weekday}", weekday(w)).replace("{day}", day).replace("{month}", month)
+    how.replace("{weekday}", weekday(w)).replace("{day}", day).replace("{month}", month)
 }
 
 pub fn span(secs: i64) -> String {
@@ -596,6 +639,7 @@ mod tests {
         set_language("en");
         assert_eq!((f(1), f(2)), ("1 window".into(), "2 windows".into()));
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24");
+        assert_eq!(full_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24, 2026");
         assert_eq!(tr("Settings"), "Settings");
         assert_eq!((weekday_short(0), weekday_short(7), month(12)), ("Mon", "Mon", "December"));
         assert_eq!(language_code(), "en");
@@ -621,6 +665,7 @@ mod tests {
         assert_eq!((month(1), month(12)), ("Январь", "Декабрь"));
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "четверг, 24 декабря");
         assert_eq!(long_date(crate::date::Date::new(2026, 1, 1)), "четверг, 1 января");
+        assert_eq!(full_date(crate::date::Date::new(2026, 1, 1)), "четверг, 1 января 2026");
         assert_eq!(
             [f(0), f(1), f(2), f(5), f(11), f(12), f(14), f(21), f(22), f(101), f(111), f(112), f(122)],
             ["0 окон", "1 окно", "2 окна", "5 окон", "11 окон", "12 окон", "14 окон", "21 окно", "22 окна", "101 окно", "111 окон", "112 окон", "122 окна"].map(String::from)
@@ -763,6 +808,7 @@ mod tests {
             assert!(c.percent.matches("{}").count() == 1 && c.colon.contains(':'), "{}: percent or pair", l.code);
             assert!(c.half_days.len() == 2 && c.half_days.iter().all(|t| t.matches("{}").count() == 1), "{}: half_days", l.code);
             assert!(["{weekday}", "{day}", "{month}"].iter().all(|p| c.long_date.contains(p)), "{}: long_date", l.code);
+            assert!(c.full_date.is_empty() || ["{weekday}", "{day}", "{month}", "{year}"].iter().all(|p| c.full_date.contains(p)), "{}: full_date", l.code);
             assert!(["{month}", "{year}"].iter().all(|p| c.month_year.contains(p)), "{}: month_year", l.code);
             let w = &c.words;
             assert!(w.days.len() == 7 && w.days.iter().chain([&w.today, &w.tomorrow, &w.hours, &w.minutes, &w.seconds, &w.timer]).all(|p| !p.is_empty()), "{}: @add_", l.code);
@@ -787,7 +833,8 @@ mod tests {
                     assert_eq!(key.matches("{}").count(), value.matches("{}").count(), "{}: placeholders: {key}", l.code);
                 }
             }
-            let (a, b): (HashSet<_>, HashSet<_>) = (c.one.keys().collect(), first.one.keys().collect());
+            let theirs = |t: &'static Texts| t.one.keys().filter(|k| !FORK.contains(*k)).collect::<HashSet<_>>();
+            let (a, b) = (theirs(c), theirs(first));
             assert_eq!(a, b, "{}: not the same texts as {}", l.code, "pl");
             let (a, b): (HashSet<_>, HashSet<_>) = (c.forms.keys().collect(), first.forms.keys().collect());
             assert_eq!(a, b, "{}: not the same forms as {}", l.code, "pl");
