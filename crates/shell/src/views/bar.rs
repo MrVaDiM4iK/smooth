@@ -147,7 +147,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            // Which device it is does not show on the bar.
+            Island::Batteries if !s.detail.is_empty() => Some(s.detail.clone()),
+            Island::Batteries | Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -229,6 +231,10 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
         },
+        Island::Batteries => {
+            let one = |c: &smooth_core::cells::Cell| pair(&c.name, smooth_core::i18n::percent(c.percent)) + &if c.charging { format!(" · {}", tr("Charging")) } else { String::new() };
+            st.cells.iter().map(one).collect::<Vec<_>>().join(comma())
+        }
         _ => String::new(),
     }
 }
@@ -256,6 +262,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
+        Island::Batteries => w("Batteries"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
@@ -450,6 +457,15 @@ pub fn device_color(percent: u8, c: &Palette) -> Color {
         0..=10 => c.bad,
         11..=Status::LOW => c.warn,
         _ => c.dim,
+    }
+}
+
+/// The color of the battery of a wireless device that runs low.
+pub fn cell_color(c: &Palette, percent: u8) -> Option<Color> {
+    match percent {
+        0..20 => Some(c.bad),
+        20..=30 => Some(c.warn),
+        _ => None,
     }
 }
 
@@ -824,6 +840,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(4.0);
                 f.sized(&speed(&st.cfg.bar, v), &wide_speed(&st.cfg.bar), 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
+            }
+        }
+        Island::Batteries => {
+            if st.cells.is_empty() {
+                f.icon(g::BATTERY[6], 16.0, c.dim);
+            } else {
+                for (i, cell) in st.cells.iter().take(4).enumerate() {
+                    if i > 0 {
+                        f.gap(10.0);
+                    }
+                    if cell.kind != smooth_core::cells::Kind::Other {
+                        f.icon(super::widgets::kind_glyph(cell.kind), 15.0, c.text);
+                        f.gap(3.0);
+                    }
+                    let v = cell.percent as f32 / 100.0;
+                    f.add(22.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, v, cell_color(&c, cell.percent).unwrap_or(c.good), c.track));
+                }
             }
         }
         Island::Ai => {
