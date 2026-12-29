@@ -1,329 +1,177 @@
-//! What the graphics card reports, and how it is shown. Windows gives no
-//! temperature without a vendor's help, so that reading is usually `None`.
-use crate::config::GpuShows;
-use crate::i18n::{decimal_comma, percent};
+//! Graphics cards: how busy they are and who works them, from how long each of their engines ran for each program.
+use std::collections::{HashMap, VecDeque};
 
-/// One reading of the GPU. `None` where Windows did not say.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Gpu {
-    /// 0–1.
-    pub load: Option<f32>,
-    pub vram_used: Option<u64>,
-    pub vram_total: Option<u64>,
-    pub temp_c: Option<f32>,
+/// An engine that worked for a program between two readings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Work {
+    pid: u32,
+    card: u64,
+    engine: u32,
+    /// Of the time, 0–1.
+    share: f32,
+}
+#[derive(Default)]
+pub struct Load(Vec<Work>);
+impl Load {
+    /// Of the busiest engine, as Windows counts it. A card can show a film and draw at the same time.
+    fn of(&self, which: impl Fn(&Work) -> bool) -> f32 {
+        let mut engines: Vec<(u64, u32, f32)> = vec![];
+        for w in self.0.iter().filter(|w| which(w)) {
+            match engines.iter_mut().find(|e| (e.0, e.1) == (w.card, w.engine)) {
+                Some(e) => e.2 += w.share,
+                None => engines.push((w.card, w.engine, w.share)),
+            }
+        }
+        engines.iter().map(|e| e.2).fold(0.0, f32::max).min(1.0)
+    }
+    pub fn card(&self, card: u64) -> f32 {
+        self.of(|w| w.card == card)
+    }
+    /// What some processes ask of a card together.
+    pub fn program(&self, card: u64, pids: &[u32]) -> f32 {
+        self.of(|w| w.card == card && pids.contains(&w.pid))
+    }
 }
 
-impl Gpu {
-    /// The reading `mode` asks for, or `—` when there is none.
-    pub fn shown(&self, mode: GpuShows, fahrenheit: bool) -> String {
-        match mode {
-            GpuShows::Load => self.load.map_or(dash(), load_text),
-            GpuShows::Vram => self.vram_text(),
-            GpuShows::Temperature => self.temp_c.map_or(dash(), |t| temp_text(t, fahrenheit)),
+/// How long the engines ran so far, to compare the next reading with.
+#[derive(Default)]
+pub struct Engines {
+    at: u64,
+    ran: HashMap<(u32, u64, u32), u64>,
+}
+impl Engines {
+    /// The next reading, taken at `at`: the engines and how long they ran, both times in units of 100 ns.
+    pub fn next(&mut self, at: u64, all: &[((u32, u64, u32), u64)]) -> Load {
+        let time = at.saturating_sub(std::mem::replace(&mut self.at, at));
+        let mut load = Load::default();
+        for ((pid, card, engine), ran) in all {
+            // One that was not there before has nothing to compare with.
+            let new = self.ran.get(&(*pid, *card, *engine)).map_or(0, |was| ran.saturating_sub(*was));
+            if new > 0 && time > 0 {
+                load.0.push(Work { pid: *pid, card: *card, engine: *engine, share: new as f32 / time as f32 });
+            }
+        }
+        self.ran.clear();
+        self.ran.extend(all.iter().copied());
+        load
+    }
+}
+
+/// `luid_0x00000000_0x00015462_phys_0` and what follows: which card it is, and which part of one that is several.
+fn card(s: &str) -> Option<(u64, u32, &str)> {
+    let mut parts = s.strip_prefix("luid_")?.splitn(5, '_');
+    let mut hex = || u32::from_str_radix(parts.next()?.strip_prefix("0x")?, 16).ok();
+    let id = (hex()? as u64) << 32 | hex()? as u64;
+    let part = parts.next().filter(|p| *p == "phys").and(parts.next())?;
+    Some((id, part.parse().ok()?, parts.next().unwrap_or("")))
+}
+/// The card whose memory is counted.
+pub fn memory_of(name: &str) -> Option<u64> {
+    card(name).map(|c| c.0)
+}
+/// `pid_1328_luid_…_phys_0_eng_13_engtype_VideoDecode`: a process, a card and an engine of it.
+pub fn engine(name: &str) -> Option<(u32, u64, u32)> {
+    let (pid, rest) = name.strip_prefix("pid_")?.split_once('_')?;
+    let (id, part, rest) = card(rest)?;
+    let engine: u32 = rest.strip_prefix("eng_")?.split('_').next()?.parse().ok()?;
+    Some((pid.parse().ok()?, id, part << 16 | engine))
+}
+
+/// Which card stands for all of them: the busiest, but not a different one with every reading.
+#[derive(Default)]
+pub struct Choice {
+    now: Option<u64>,
+    usual: HashMap<u64, f32>,
+}
+impl Choice {
+    /// `cards` with their loads; the first is what counts while nothing goes on.
+    pub fn next(&mut self, cards: &[(u64, f32)]) -> Option<u64> {
+        self.usual = cards.iter().map(|(id, v)| (*id, self.usual.get(id).map_or(*v, |was| was * 0.7 + v * 0.3))).collect();
+        let usual = |id: u64| self.usual[&id];
+        let best = cards.iter().map(|c| c.0).reduce(|a, b| if usual(b) > usual(a) { b } else { a })?;
+        // One that sleeps gives way to any other that works. Asking for its temperature would wake it up.
+        let stays = |now: &u64| self.usual.get(now).is_some_and(|v| usual(best) < if *v < 0.01 { 0.01 } else { v + 0.1 });
+        self.now = Some(self.now.filter(stays).unwrap_or(best));
+        self.now
+    }
+    /// Has it had nothing to do lately? Then it may be switched off.
+    pub fn sleeps(&self, card: u64) -> bool {
+        self.usual.get(&card).is_none_or(|v| *v < 0.01)
+    }
+}
+
+/// How busy each card was lately. Another one can stand for all at any time, and it has its own past.
+#[derive(Default)]
+pub struct Past(HashMap<u64, VecDeque<f32>>);
+impl Past {
+    /// One more reading of all cards. Of each the last `n` are kept, and nothing of one that is gone.
+    pub fn next(&mut self, cards: impl Iterator<Item = (u64, f32)>, n: usize) {
+        let mut was = std::mem::take(&mut self.0);
+        for (id, load) in cards {
+            let mut loads = was.remove(&id).unwrap_or_default();
+            loads.push_back(load);
+            while loads.len() > n {
+                loads.pop_front();
+            }
+            self.0.insert(id, loads);
         }
     }
-    /// How much of the memory is taken, 0–1; nothing when either number is missing.
-    pub fn vram_fraction(&self) -> Option<f32> {
-        match (self.vram_used, self.vram_total) {
-            (Some(used), Some(total)) if total > 0 => Some((used as f32 / total as f32).clamp(0.0, 1.0)),
-            _ => None,
-        }
+    pub fn of(&self, card: u64) -> &VecDeque<f32> {
+        static NONE: VecDeque<f32> = VecDeque::new();
+        self.0.get(&card).unwrap_or(&NONE)
     }
-    fn vram_text(&self) -> String {
-        match self.vram_used {
-            None => dash(),
-            Some(used) => match self.vram_total.filter(|t| *t > used) {
-                Some(total) => format!("{} / {}", bytes(used), bytes(total)),
-                None => bytes(used),
-            },
-        }
-    }
-}
-
-fn dash() -> String {
-    "—".into()
-}
-
-/// One graphics adapter as the platform found it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Adapter {
-    pub dedicated: u64,
-    /// `(low, high)` of its LUID, as PDH names its instances.
-    pub luid: (u32, u32),
-    pub software: bool,
-}
-
-/// The adapter to show: the real one with the most dedicated memory, so a
-/// discrete card wins over an integrated one. Nothing when there is none.
-pub fn pick_adapter(adapters: &[Adapter]) -> Option<usize> {
-    adapters.iter().enumerate().filter(|(_, a)| !a.software && a.dedicated > 0).max_by_key(|(_, a)| a.dedicated).map(|(i, _)| i)
-}
-
-/// The LUID in a PDH instance name (`LUID_0x00000000_0x0000D9F4` style).
-pub fn luid_of(name: &str) -> Option<(u32, u32)> {
-    let at = name.find("LUID_")?;
-    let rest = &name[at + 5..];
-    let mut parts = rest.split('_');
-    let hex = |s: &str| u32::from_str_radix(s.trim_start_matches("0x").trim_start_matches("0X"), 16).ok();
-    Some((hex(parts.next()?)?, hex(parts.next()?)?))
-}
-
-/// Dedicated bytes summed over the instances of one adapter.
-pub fn dedicated_for(items: &[(String, f64)], luid: (u32, u32)) -> Option<u64> {
-    let mut sum = 0f64;
-    let mut any = false;
-    for (name, v) in items {
-        if v.is_finite() && *v > 0.0 && luid_of(name) == Some(luid) {
-            sum += v;
-            any = true;
-        }
-    }
-    any.then_some(sum as u64)
-}
-
-/// A temperature in tenths of a degree, as the driver reports it.
-pub fn temp_c(deci: u32) -> Option<f32> {
-    (1..=2000).contains(&deci).then(|| deci as f32 / 10.0)
-}
-
-/// The engine type in a PDH instance name (`..._engtype_3D`), as written.
-pub fn engtype_of(name: &str) -> Option<&str> {
-    name.split("engtype_").nth(1)
-}
-
-/// GPU load the way Task Manager reckons it: engines of one type added
-/// together, the busiest type taken, clamped to 0–1. When the instances
-/// carry a LUID and one matches `luid`, only those count.
-pub fn load_from_engines(items: &[(String, f64)], luid: Option<(u32, u32)>) -> Option<f32> {
-    let matching = luid.is_some_and(|l| items.iter().any(|(n, _)| luid_of(n) == Some(l)));
-    let mut by_type: Vec<(&str, f64)> = vec![];
-    let mut any = false;
-    for (name, v) in items {
-        if !v.is_finite() || *v < 0.0 {
-            continue;
-        }
-        if matching && luid_of(name) != luid {
-            continue;
-        }
-        any = true;
-        let kind = engtype_of(name).unwrap_or("");
-        match by_type.iter_mut().find(|(k, _)| *k == kind) {
-            Some((_, sum)) => *sum += v,
-            None => by_type.push((kind, *v)),
-        }
-    }
-    any.then(|| (by_type.iter().map(|(_, s)| *s).fold(0.0f64, f64::max) / 100.0).clamp(0.0, 1.0) as f32)
-}
-
-/// How hot the card runs, in the words the popover badges it with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Thermal {
-    Normal,
-    Warm,
-    Hot,
-}
-
-pub fn thermal(celsius: f32) -> Thermal {
-    if celsius < 65.0 {
-        Thermal::Normal
-    } else if celsius <= 80.0 {
-        Thermal::Warm
-    } else {
-        Thermal::Hot
-    }
-}
-
-/// One sample into a load history, the oldest falling off the end.
-pub fn push_history(hist: &mut std::collections::VecDeque<f32>, v: f32, cap: usize) {
-    if cap == 0 || !v.is_finite() {
-        return;
-    }
-    hist.push_back(v.clamp(0.0, 1.0));
-    while hist.len() > cap {
-        hist.pop_front();
-    }
-}
-
-/// GPU load as a percentage, `42%` in words.
-pub fn load_text(load: f32) -> String {
-    if load.is_finite() {
-        percent((load.clamp(0.0, 1.0) * 100.0).round() as u32)
-    } else {
-        dash()
-    }
-}
-
-/// Core temperature in whole degrees, converted when asked.
-pub fn temp_text(celsius: f32, fahrenheit: bool) -> String {
-    if !celsius.is_finite() {
-        return dash();
-    }
-    let v = if fahrenheit { celsius * 1.8 + 32.0 } else { celsius };
-    format!("{}°{}", v.round() as i32, if fahrenheit { "F" } else { "C" })
-}
-
-/// `3.2 GB` style, short.
-pub fn bytes(n: u64) -> String {
-    let (v, u) = match n {
-        n if n >= 1 << 40 => (n as f64 / 1099511627776.0, "TB"),
-        n if n >= 1 << 30 => (n as f64 / 1073741824.0, "GB"),
-        n if n >= 1 << 20 => (n as f64 / 1048576.0, "MB"),
-        n if n >= 1 << 10 => (n as f64 / 1024.0, "KB"),
-        n => return format!("{n} B"),
-    };
-    let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    let s = if decimal_comma() { s.replace('.', ",") } else { s };
-    format!("{s} {u}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Bar, Config};
-
-    fn gpu(load: Option<f32>, used: Option<u64>, total: Option<u64>, temp: Option<f32>) -> Gpu {
-        Gpu { load, vram_used: used, vram_total: total, temp_c: temp }
-    }
-
     #[test]
-    fn load_is_a_rounded_clamped_percentage() {
-        let g = gpu(Some(0.424), None, None, None);
-        assert_eq!(g.shown(GpuShows::Load, false), load_text(0.424));
-        assert!(g.shown(GpuShows::Load, false).ends_with("42%") || g.shown(GpuShows::Load, false).ends_with("%42"));
-        assert_eq!(load_text(1.7), load_text(1.0));
-        assert_eq!(load_text(-0.5), load_text(0.0));
-        assert_eq!(load_text(f32::NAN), "—");
-    }
-
-    #[test]
-    fn a_missing_reading_is_a_dash_in_every_mode() {
-        let g = Gpu::default();
-        for mode in GpuShows::ALL {
-            assert_eq!(g.shown(*mode, false), "—", "{mode:?}");
-            assert_eq!(g.shown(*mode, true), "—", "{mode:?}");
+    fn names_say_who_works_which_engine() {
+        assert_eq!(engine("pid_1328_luid_0x00000000_0x00015462_phys_0_eng_13_engtype_Video Codec 1"), Some((1328, 0x15462, 13)));
+        assert_eq!(engine("pid_4_luid_0x00000001_0x0000000A_phys_1_eng_2_engtype_"), Some((4, 0x1_0000_000A, 0x1_0002)));
+        assert_eq!(memory_of("luid_0x00000000_0x00015462_phys_0"), Some(0x15462));
+        for no in ["", "_Total", "pid_4", "pid_x_luid_0x0_0x1_phys_0_eng_1", "luid_0x0_0x1", "luid_0x0_0x1_eng_0"] {
+            assert_eq!((engine(no), memory_of(no)), (None, None), "{no}");
         }
     }
-
     #[test]
-    fn vram_shows_used_and_total_when_both_are_known() {
-        let g = gpu(None, Some(3_200_000_000), Some(16 << 30), None);
-        let shown = g.shown(GpuShows::Vram, false);
-        assert!(shown.contains("GB"), "{shown}");
-        assert_eq!(shown.split(" / ").count(), 2, "{shown}");
-        assert_eq!(g.vram_fraction(), Some(3_200_000_000u64 as f32 / (16u64 << 30) as f32));
-        // No (useful) total: the used memory alone.
-        let g = gpu(None, Some(1 << 30), None, None);
-        assert_eq!(g.shown(GpuShows::Vram, false), bytes(1 << 30));
-        assert_eq!(g.vram_fraction(), None);
-        let g = gpu(None, Some(1 << 30), Some(1 << 30), None);
-        assert_eq!(g.shown(GpuShows::Vram, false), bytes(1 << 30));
+    fn the_busiest_engine_counts_for_the_whole_card() {
+        let mut e = Engines::default();
+        let one = |pid, engine| (pid, 7, engine);
+        assert_eq!(e.next(1000, &[(one(1, 0), 500), (one(2, 0), 500), (one(1, 3), 900)]).card(7), 0.0, "nothing to compare with yet");
+        let l = e.next(2000, &[(one(1, 0), 800), (one(2, 0), 700), (one(1, 3), 1300), (one(9, 0), 5000), ((1, 8, 0), 0)]);
+        assert_eq!([l.card(7), l.card(8)], [0.5, 0.0]);
+        assert_eq!([l.program(7, &[1]), l.program(7, &[2]), l.program(7, &[1, 2]), l.program(7, &[9])], [0.4, 0.2, 0.5, 0.0]);
+        // Two clocks that are not read at the very same moment.
+        assert_eq!(e.next(2100, &[(one(1, 0), 1000)]).card(7), 1.0);
+        assert_eq!(e.next(2100, &[(one(1, 0), 1200)]).card(7), 0.0);
     }
-
     #[test]
-    fn temperature_converts_when_asked() {
-        let g = gpu(None, None, None, Some(58.4));
-        assert_eq!(g.shown(GpuShows::Temperature, false), "58°C");
-        assert_eq!(g.shown(GpuShows::Temperature, true), "137°F");
-        assert_eq!(temp_text(f32::NAN, false), "—");
-    }
-
-    #[test]
-    fn bytes_are_short() {
-        assert_eq!(bytes(512), "512 B");
-        assert_eq!(bytes(1536), "2 KB");
-        assert!(bytes(3_200_000_000).ends_with("GB"));
-        assert_eq!(bytes(1 << 40), "1.0 TB");
-    }
-
-    #[test]
-    fn a_discrete_adapter_wins_over_an_integrated_one() {
-        let ad = |dedicated, luid, software| Adapter { dedicated, luid, software };
-        let list = [ad(2 << 30, (1, 1), false), ad(8 << 30, (2, 2), false), ad(64 << 30, (3, 3), true)];
-        assert_eq!(pick_adapter(&list), Some(1));
-        assert_eq!(pick_adapter(&list[..1]), Some(0));
-        assert_eq!(pick_adapter(&[ad(8 << 30, (1, 1), true)]), None);
-        assert_eq!(pick_adapter(&[ad(0, (1, 1), false)]), None);
-        assert_eq!(pick_adapter(&[]), None);
-    }
-
-    #[test]
-    fn luids_are_read_out_of_pdh_instance_names() {
-        assert_eq!(luid_of("LUID_0x00000000_0x0000D9F4"), Some((0, 0xD9F4)));
-        assert_eq!(luid_of("gpu_LUID_0x0000AB12_0x00000034_eng"), Some((0xAB12, 0x34)));
-        assert_eq!(luid_of("phys_0_eng_0"), None);
-        assert_eq!(luid_of("LUID_nope"), None);
-        let items = [("LUID_0x00000000_0x00000002".to_string(), 3.0e9), ("LUID_0x00000000_0x00000001".to_string(), 9.0e9), ("LUID_0x00000000_0x00000002".to_string(), 1.0e9)];
-        assert_eq!(dedicated_for(&items, (0, 2)), Some(4_000_000_000));
-        assert_eq!(dedicated_for(&items, (7, 7)), None);
-    }
-
-    #[test]
-    fn temperature_comes_in_tenths_of_a_degree() {
-        assert_eq!(temp_c(400), Some(40.0));
-        assert_eq!(temp_c(585), Some(58.5));
-        assert_eq!(temp_c(0), None);
-        assert_eq!(temp_c(2001), None);
-    }
-
-    #[test]
-    fn load_is_the_busiest_engine_type_not_the_sum_of_everything() {
-        let items: Vec<(String, f64)> = [
-            ("LUID_0x00000000_0x00000002_phys_0_eng_0_engtype_3D", 30.0),
-            ("LUID_0x00000000_0x00000002_phys_0_eng_1_engtype_3D", 9.0),
-            ("LUID_0x00000000_0x00000002_phys_0_eng_2_engtype_Copy", 20.0),
-            ("LUID_0x00000000_0x00000002_phys_0_eng_3_engtype_VideoDecode", 5.0),
-            ("LUID_0x00000000_0x00000001_phys_0_eng_0_engtype_3D", 90.0),
-        ]
-        .into_iter()
-        .map(|(n, v)| (n.into(), v))
-        .collect();
-        // 3D engines of the chosen adapter add to 39; the other adapter's 90 is not ours.
-        assert_eq!(load_from_engines(&items, Some((0, 2))), Some(0.39));
-        // No LUID asked for: every 3D engine adds up, past a hundred, clamped.
-        assert_eq!(load_from_engines(&items, None), Some(1.0));
-        // Names without a LUID (one adapter) are all taken.
-        let plain: Vec<(String, f64)> = [("phys_0_eng_0_engtype_3D", 44.0), ("phys_0_eng_1_engtype_Compute", 10.0)].into_iter().map(|(n, v)| (n.into(), v)).collect();
-        assert_eq!(load_from_engines(&plain, Some((0, 2))), Some(0.44));
-        assert_eq!(engtype_of("x_engtype_VideoEncode"), Some("VideoEncode"));
-        // Idle is a reading too; nothing at all is not.
-        assert_eq!(load_from_engines(&[("e_engtype_3D".into(), 0.0)], None), Some(0.0));
-        assert_eq!(load_from_engines(&[], None), None);
-        assert_eq!(load_from_engines(&[("e_engtype_3D".into(), f64::NAN)], None), None);
-        // Over a hundred of one type clamps.
-        assert_eq!(load_from_engines(&[("e_engtype_3D".into(), 80.0), ("f_engtype_3D".into(), 80.0)], None), Some(1.0));
-    }
-
-    #[test]
-    fn thermal_bands_break_at_65_and_80() {
-        assert_eq!(thermal(40.0), Thermal::Normal);
-        assert_eq!(thermal(64.9), Thermal::Normal);
-        assert_eq!(thermal(65.0), Thermal::Warm);
-        assert_eq!(thermal(80.0), Thermal::Warm);
-        assert_eq!(thermal(80.1), Thermal::Hot);
-    }
-
-    #[test]
-    fn history_is_a_ring_buffer_of_the_last_samples() {
-        let mut h = std::collections::VecDeque::new();
-        for v in [0.1f32, 0.2, 0.3, 0.4] {
-            push_history(&mut h, v, 3);
+    fn each_card_has_its_own_past() {
+        let mut p = Past::default();
+        for i in 0..4 {
+            p.next([(1, 0.9), (2, i as f32 / 10.0)].into_iter(), 3);
         }
-        assert_eq!(h.iter().copied().collect::<Vec<_>>(), vec![0.2, 0.3, 0.4]);
-        push_history(&mut h, 1.7, 3);
-        assert_eq!(h.back(), Some(&1.0));
-        push_history(&mut h, f32::NAN, 3);
-        assert_eq!(h.len(), 3);
+        assert_eq!((p.of(1), p.of(2)), (&VecDeque::from([0.9, 0.9, 0.9]), &VecDeque::from([0.1, 0.2, 0.3])));
+        p.next([(2, 0.5)].into_iter(), 3);
+        assert_eq!((p.of(1).len(), p.of(2).back()), (0, Some(&0.5)), "the first one was taken out");
     }
-
     #[test]
-    fn the_mode_defaults_to_load_and_parses_from_config_text() {
-        assert_eq!(GpuShows::default(), GpuShows::Load);
-        assert_eq!(Config::default().bar.gpu, GpuShows::Load);
-        let bar: Bar = toml::from_str("gpu = 'temperature'").unwrap();
-        assert_eq!(bar.gpu, GpuShows::Temperature);
-        let bar: Bar = toml::from_str("gpu = 'vram'").unwrap();
-        assert_eq!(bar.gpu, GpuShows::Vram);
-        // Anything else in the mode's place would not parse as a mode at all.
-        assert!(toml::from_str::<crate::config::GpuShows>("'bogus'").is_err());
+    fn a_card_stays_until_another_has_clearly_more_to_do() {
+        let mut c = Choice::default();
+        assert_eq!(c.next(&[]), None);
+        assert_eq!(c.next(&[(1, 0.0), (2, 0.0)]), Some(1));
+        assert_eq!(c.next(&[(1, 0.05), (2, 0.1)]), Some(1), "a moment is not enough");
+        for _ in 0..5 {
+            c.next(&[(1, 0.05), (2, 0.8)]);
+        }
+        assert_eq!(c.next(&[(1, 0.05), (2, 0.8)]), Some(2));
+        assert_eq!(c.next(&[(1, 0.3), (2, 0.6)]), Some(2));
+        for _ in 0..20 {
+            c.next(&[(1, 0.03), (2, 0.0)]);
+        }
+        assert_eq!(c.next(&[(1, 0.03), (2, 0.0)]), Some(1), "the other one sleeps");
+        assert_eq!([1, 2, 3].map(|id| c.sleeps(id)), [false, true, true]);
+        assert_eq!(c.next(&[(2, 0.0)]), Some(2), "it is gone");
     }
 }

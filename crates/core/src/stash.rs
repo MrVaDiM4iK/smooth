@@ -1,7 +1,7 @@
 //! What was copied, newest first: texts, files, pictures, codes from messages.
 use crate::color::Color;
 use crate::i18n::tr;
-use crate::search::fold;
+use crate::search::plain;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -90,7 +90,8 @@ impl StashItem {
     pub fn link(&self) -> Option<&str> {
         let StashKind::Text(t) = &self.kind else { return None };
         let t = t.trim();
-        ((t.starts_with("https://") || t.starts_with("http://")) && t.len() > 10 && !t.contains(char::is_whitespace)).then_some(t)
+        let web = ["https://", "http://"].iter().any(|s| t.get(..s.len()).is_some_and(|p| p.eq_ignore_ascii_case(s)));
+        (web && t.len() > 10 && !t.contains(char::is_whitespace)).then_some(t)
     }
     /// The colour, when the text is `#rrggbb` and nothing else.
     pub fn color(&self) -> Option<Color> {
@@ -135,7 +136,10 @@ impl StashItem {
         if self.link().is_some() {
             t += "\nlink";
         }
-        t.chars().map(fold).collect()
+        if self.color().is_some() {
+            t += &format!("\ncolor\n{}", tr("Colours"));
+        }
+        plain(&t)
     }
     fn weight(&self) -> u64 {
         match &self.kind {
@@ -176,8 +180,19 @@ pub fn strays(dir: &Path, names: &HashSet<String>, lost: &Path, now: SystemTime)
         let sum = name.strip_suffix(".png").unwrap_or(name);
         sum.len() == 16 && sum.bytes().all(|b| b.is_ascii_hexdigit()) && !names.contains(name)
     };
-    let all = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    // Not through a link: what is behind it lies elsewhere.
+    let all = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink()));
     all.filter(|e| ours(&e.file_name().to_string_lossy().to_lowercase())).map(|e| e.path()).filter(|p| old(p)).collect()
+}
+
+/// Lines read from a picture as one text. Between the signs of Chinese and Japanese the reader leaves spaces that nobody wrote.
+pub fn read_text(lines: &[String]) -> String {
+    let sign = |c: char| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}');
+    let joined = |l: &String| {
+        let c: Vec<char> = l.trim().chars().collect();
+        (0..c.len()).filter(|&i| !(c[i] == ' ' && sign(c[i - 1]) && sign(c[i + 1]))).map(|i| c[i]).collect::<String>()
+    };
+    lines.iter().map(joined).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\r\n")
 }
 
 /// Is this file a picture, by its name?
@@ -190,8 +205,9 @@ pub fn is_picture(path: &str) -> bool {
 /// through helpers; for those `keys` counts, the seconds since the keys for a screenshot were pressed.
 pub fn is_shot(program: &str, keys: Option<u64>) -> bool {
     let p = program.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
-    let p = p.strip_suffix(".exe").unwrap_or(&p);
-    const TAKERS: [&str; 16] = [
+    // `snow_shot` in one version, `snowshot` in another.
+    let p = p.strip_suffix(".exe").unwrap_or(&p).replace(['-', '_', ' '], "");
+    const TAKERS: [&str; 18] = [
         "snippingtool",
         "screenclippinghost",
         "screensketch",
@@ -203,6 +219,8 @@ pub fn is_shot(program: &str, keys: Option<u64>) -> bool {
         "snagit",
         "snipaste",
         "pixpin",
+        "snowshot",
+        "sniplite",
         "ksnip",
         "gyazo",
         "monosnap",
@@ -210,7 +228,7 @@ pub fn is_shot(program: &str, keys: Option<u64>) -> bool {
         "winsnap",
     ];
     const HELPERS: [&str; 7] = ["", "explorer", "csrss", "svchost", "dllhost", "shellexperiencehost", "applicationframehost"];
-    TAKERS.iter().any(|t| p.starts_with(t)) || HELPERS.contains(&p) && keys.is_some_and(|s| s <= 60)
+    TAKERS.iter().any(|t| p.starts_with(t)) || HELPERS.contains(&p.as_str()) && keys.is_some_and(|s| s <= 60)
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -219,6 +237,9 @@ pub struct Stash {
     pub items: Vec<StashItem>,
     #[serde(default)]
     next: u64,
+    /// How many texts and files are kept, if not `OTHERS`. Takes effect with the next `push` or `tidy`.
+    #[serde(skip)]
+    pub most: Option<usize>,
 }
 
 /// Login codes are never written down, unless somebody pinned one.
@@ -227,13 +248,17 @@ fn lasting<S: Serializer>(items: &[StashItem], s: S) -> Result<S::Ok, S::Error> 
 }
 
 impl Stash {
-    /// How many are kept, not counting pinned ones: pictures, and everything else.
-    pub const PICTURES: usize = 60;
+    /// How many are kept unless something else is wanted, not counting pinned ones: pictures, and everything else.
+    pub const PICTURES: usize = Self::pictures(Self::OTHERS);
     pub const OTHERS: usize = 150;
     /// How much all of them may take.
     const PICTURE_BYTES: u64 = 400_000_000;
     const TEXT_BYTES: u64 = 1_500_000;
 
+    /// How many pictures go with that many texts and files. They are larger, and fewer are needed.
+    pub const fn pictures(others: usize) -> usize {
+        others * 2 / 5
+    }
     /// The same thing copied again moves up. Returns image files that fell out.
     pub fn push(&mut self, kind: StashKind, at: i64, picture: Option<Picture>) -> Vec<String> {
         let mut new = match self.items.iter().position(|x| x.kind == kind) {
@@ -254,7 +279,8 @@ impl Stash {
     }
     /// Let go of the oldest ones of a kind while there are too many. The newest always stays.
     fn trim(&mut self, image: bool) -> Vec<String> {
-        let (most, bytes) = if image { (Self::PICTURES, Self::PICTURE_BYTES) } else { (Self::OTHERS, Self::TEXT_BYTES) };
+        let most = self.most.unwrap_or(Self::OTHERS);
+        let (most, bytes) = if image { (Self::pictures(most), Self::PICTURE_BYTES) } else { (most, Self::TEXT_BYTES) };
         let mut gone = vec![];
         loop {
             let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].is_image() == image).collect();
@@ -273,6 +299,18 @@ impl Stash {
         self.items = keep;
         images(&gone)
     }
+    /// Let go of what is too much, or older than that many days (0: any age), but not of what is pinned.
+    /// `None` if there was nothing of the kind; otherwise its image files.
+    pub fn tidy(&mut self, now: i64, days: u32) -> Option<Vec<String>> {
+        let before = now - i64::from(days) * 86_400;
+        // Things from versions that did not write the time down count as new.
+        let old = |i: &StashItem| days > 0 && !i.pinned && i.at > 0 && i.at < before;
+        let n = self.items.len();
+        let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.items).into_iter().partition(old);
+        self.items = keep;
+        let gone = [images(&gone), self.trim(false), self.trim(true)].concat();
+        (self.items.len() < n).then_some(gone)
+    }
     /// Older versions wrote login codes down. True if there were any.
     pub fn forget_codes(&mut self) -> bool {
         let n = self.items.len();
@@ -287,7 +325,7 @@ impl Stash {
     }
     /// What fits a query, pinned ones first, then the newest. Every word has to be in there somewhere.
     pub fn find(&self, query: &str, sort: Sort) -> Vec<u64> {
-        let words: Vec<String> = query.split_whitespace().map(|w| w.chars().map(fold).collect()).collect();
+        let words: Vec<String> = query.split_whitespace().map(plain).collect();
         let mut v: Vec<&StashItem> = self.items.iter().filter(|i| i.is(sort)).collect();
         if !words.is_empty() {
             v.retain(|i| {
@@ -396,6 +434,24 @@ mod tests {
         assert_eq!(gone, ["a.png"]);
     }
     #[test]
+    fn holds_as_many_as_are_wanted() {
+        let mut s = Stash::default();
+        for i in 0..Stash::OTHERS {
+            s.push(text(&format!("{i}")), 1, None);
+        }
+        (0..30).for_each(|i| drop(s.push(image(i), 1, Some(SHOT))));
+        s.items.last_mut().unwrap().pinned = true;
+        s.most = Some(50);
+        assert_eq!(s.tidy(1, 0).unwrap().len(), 10, "20 pictures go with 50 others");
+        assert_eq!((s.items.len(), s.items.last().unwrap().line()), (20 + 50 + 1, "0".into()), "what is pinned does not count");
+        s.push(text("new"), 2, None);
+        assert_eq!(s.items.len(), 71);
+        s.most = Some(500);
+        assert_eq!(s.tidy(1, 0), None);
+        (0..200).for_each(|i| drop(s.push(text(&format!("more {i}")), 3, None)));
+        assert_eq!(s.items.len(), 271);
+    }
+    #[test]
     fn big_pictures_make_room() {
         let big = Some(Picture { bytes: Stash::PICTURE_BYTES / 2, ..SHOT });
         let mut s = Stash::default();
@@ -429,6 +485,9 @@ mod tests {
         assert_eq!(s.find("picture", Sort::All), [4, 3, 2]);
         assert_eq!(s.find("plan", Sort::All), [5, 4]);
         assert_eq!(s.find("plan", Sort::Files), [4]);
+        s.push(text("#2f7cf6"), 6, None);
+        assert_eq!(s.find("colour", Sort::All), [6]);
+        s.remove(6);
         assert_eq!(s.find("", Sort::Pictures), [4, 3, 2]);
         assert_eq!(s.find("", Sort::Texts), [1, 5]);
         assert!(s.find("plan nothing", Sort::All).is_empty());
@@ -444,10 +503,39 @@ mod tests {
         assert!(is_picture(r"C:\a.b\c.PnG") && !is_picture(r"C:\a.png\c") && !is_picture("png"));
     }
     #[test]
+    fn text_from_a_picture_is_put_together() {
+        let read = |l: &[&str]| read_text(&l.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+        assert_eq!(read(&["Two words ", "", "and more"]), "Two words\r\nand more");
+        assert_eq!(read(&["設 定 を 開 く", "Windows の 設 定 11"]), "設定を開く\r\nWindows の設定 11");
+        assert_eq!(read(&["설정 열기", " "]), "설정 열기");
+        assert_eq!(read(&[]), "");
+    }
+    #[test]
+    fn copied_web_links_have_case_insensitive_schemes() {
+        let of = |t: &str| StashItem { id: 1, at: 0, pinned: false, kind: text(t), picture: None };
+        let urls = ["https://Example.com/Path?Q=A", "HTTPS://Example.com/Path?Q=A", "hTtP://Example.com/Path?Q=A"];
+        for url in urls {
+            assert_eq!(of(&format!(" {url} ")).link(), Some(url));
+        }
+        for not_a_link in ["see HTTPS://example.com", "HTTPS://example.com and more", "FTP://example.com/x", "https://", "abcde🌐example.com"] {
+            assert_eq!(of(not_a_link).link(), None);
+        }
+        let mut s = Stash::default();
+        s.push(text("HTTPS://example.com/AbC"), 1, None);
+        s.push(text("an unrelated note"), 2, None);
+        assert_eq!(s.find("link", Sort::All), [1]);
+    }
+    #[test]
     fn screenshots() {
         for (program, keys, is) in [
             (r"C:\Program Files\WindowsApps\Microsoft.ScreenSketch\SnippingTool\SnippingTool.exe", None, true),
             ("ShareX.exe", None, true),
+            // It has changed its name from one version to the next.
+            (r"C:\Program Files\Snow Shot\snowshot.exe", None, true),
+            (r"C:\Program Files\Snow Shot\bin\snow_shot.exe", None, true),
+            ("snow_shot_mini.exe", None, true),
+            ("SnipLite.exe", None, true),
+            ("sniplite_2.0_full.exe", None, true),
             (r"C:\Windows\explorer.exe", Some(3), true),
             ("", Some(60), true),
             ("", Some(61), false),
@@ -470,6 +558,20 @@ mod tests {
         assert!(!kept.contains("111222") && kept.contains("333444") && s.items.len() == 3, "{kept}");
         assert_eq!(serde_json::from_str::<Stash>(&kept).unwrap().next, 3, "the next one gets a number of its own");
         assert!(s.forget_codes() && !s.forget_codes() && s.items.len() == 2);
+    }
+    #[test]
+    fn old_things_go_unless_they_are_pinned() {
+        const DAY: i64 = 86_400;
+        let mut s = Stash::default();
+        for (k, at) in [(image("old"), DAY), (text("kept"), DAY), (text("old"), DAY), (text("no time"), 0), (text("new"), 9 * DAY)] {
+            s.push(k, at, None);
+        }
+        s.items.iter_mut().find(|i| i.kind == text("kept")).unwrap().pinned = true;
+        assert_eq!(s.tidy(400 * DAY, 0), None, "never");
+        assert_eq!(s.tidy(8 * DAY, 7), None, "not old enough yet");
+        assert_eq!(s.tidy(8 * DAY + 1, 7), Some(vec!["old.png".to_string()]));
+        assert_eq!(s.items.iter().map(|i| i.line()).collect::<Vec<_>>(), ["new", "no time", "kept"]);
+        assert_eq!(s.tidy(8 * DAY + 1, 7), None);
     }
     #[test]
     fn reads_what_older_versions_wrote() {

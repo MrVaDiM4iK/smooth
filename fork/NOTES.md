@@ -1,33 +1,14 @@
 ### In this fork
 
-- Date and time like Windows: `28.12 | 4:20` on the bar, and the full date with seconds in the panel: Settings → General.
-- The panel opens at the clock when the clock is clicked, and at the pill when the pill is.
-- Batteries of controllers, mice and headphones on the bar, also of the Attack Shark R11 Ultra: Settings → Bar → Islands.
-- A GPU island with load, video memory or temperature: Settings → Bar → Islands.
-- The keyboard layout beside the clock. A click switches it.
-- Previous, pause and next in the pill, when you point at the music.
-- A heart that adds the current Spotify song to Liked Songs, in the window preview and in Home.
-- Mute and deafen Discord from the bar during a call: Settings → Bar → Call controls.
-- Notification counts on the apps of the bar.
-- Files can be dropped on the apps of the bar.
-- The pill is as tall as the other islands. Distance from the edge: Settings → Bar. Strength of the shadow: Settings → Appearance.
-- The AI limits panel shows the icons of the services right after a start, not their first letters.
-- The battery of a DualSense or DualShock 4 on its cable.
-- Pointing at the batteries names the devices, and pointing at the clock shows the full date.
-- An island that is switched off and on again comes back in its place, and "Show desktop" stays in the corner.
-- A close button on every window in Alt+Tab.
-- The glass no longer stays grey after a panel has closed, and the music bars keep moving on the other screen during a game.
-- The ring of a battery is green, yellow from 30% down and red below 20%.
-- Alt+Tab lists windows by when they were last used.
-- The keyboard goes back to your window when a menu of the bar closes.
-- Tray icons that got lost come back, two icons of one program no longer replace each other, and icons without a tooltip show the name of the program.
-- The Windows taskbar no longer flashes up, for example after a game.
-- The islands are where they belong after the screen was off.
-- Notifications are read without making Windows write to the disk all the time.
-- The keyboard shortcuts are tried again when Windows refuses them at first.
-- A busy or damaged file no longer costs the to-dos, events or clipboard history.
-- Apps that were just installed get their icon.
-- The clock has no empty space at its right, and its divider is sharp at every scale.
-- Windows no longer go under the bar on the second screen after a start.
-- Start grows out of the apps, where its button is, not out of the music.
-- The space kept free for the bar no longer comes and goes for some seconds after a start.
+- Everything from Smooth 0.7.0 and 0.7.1. The bar can stand at any edge, Start has folders, the settings have a search field, the
+  clipboard list is encrypted, and much more: see the notes of 0.7.0.
+- Batteries of controllers, mice and headphones that are on their own receiver or on a cable, also of the Attack Shark R11 Ultra and the
+  DualSense: Settings → Islands. Green, yellow from 30% down, red below 20%.
+- The date as `28.12 | 4:20`: Settings → Islands → Date. Then the home panel tells the full date and the seconds.
+- The home panel opens at the clock when the clock is clicked, and at the pill when the pill is.
+- Start grows out of the apps, where its button is. The places of the official version are there too: Settings → Start.
+- Mute and deafen Discord from the bar during a call: Settings → Islands → Call controls.
+- A heart that adds the current Spotify song to Liked Songs, in the home panel and in the player.
+- The pill is as tall as the other islands.
+- An island that is switched off and on again comes back in its place.
+- Your settings from the versions before are taken over.

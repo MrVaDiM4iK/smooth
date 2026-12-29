@@ -1,3 +1,6 @@
+//! Batteries of wireless mice, keyboards, headsets and controllers, also of those behind a receiver of their own.
+use crate::bluetooth::DeviceKind;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Mouse,
@@ -6,6 +9,19 @@ pub enum Kind {
     Gamepad,
     Phone,
     Other,
+}
+
+impl From<DeviceKind> for Kind {
+    fn from(k: DeviceKind) -> Kind {
+        match k {
+            DeviceKind::Headphones => Kind::Headset,
+            DeviceKind::Keyboard => Kind::Keyboard,
+            DeviceKind::Mouse => Kind::Mouse,
+            DeviceKind::Gamepad => Kind::Gamepad,
+            DeviceKind::Phone => Kind::Phone,
+            DeviceKind::Speaker | DeviceKind::Other => Kind::Other,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

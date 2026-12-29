@@ -58,7 +58,7 @@ fn push(out: &mut Vec<Cell>, id: String, name: String, kind: Kind, percent: u8, 
 fn bluetooth(out: &mut Vec<Cell>) {
     for d in crate::net::paired().into_iter().filter(|d| d.connected) {
         let Some(percent) = d.battery.and_then(|b| cells::generic_level(b, false)) else { continue };
-        let kind = cells::kind_from_name(&d.name);
+        let kind = cells::kind_of(d.kind.into(), &d.name);
         push(out, format!("bt:{}", d.name), d.name, kind, percent, false, false);
     }
 }
