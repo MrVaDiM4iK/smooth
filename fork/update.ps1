@@ -40,7 +40,11 @@ if (-not $have) {
         git merge --abort
         Stop-With "Конфликты, нужно слить руками (git merge $tag):`n$($rest -join "`n")"
     }
-    foreach ($f in $clash) { Invoke-Git checkout --theirs -- $f; Invoke-Git add $f }
+    # Чужие только спорные строки: в остальном файле есть и наше, например возможности windows для батареек.
+    foreach ($f in $clash) {
+        Edit-Text $f { param($t) $t -replace '(?ms)^<<<<<<< .*?^=======\r?\n(.*?)^>>>>>>> [^\n]*\n', '$1' }
+        Invoke-Git add $f
+    }
 }
 
 # 0.6.0 -> 0.6.101, 0.6.102...; 0.6.1 -> 0.6.201. Всегда растёт и не совпадает с официальными номерами.
